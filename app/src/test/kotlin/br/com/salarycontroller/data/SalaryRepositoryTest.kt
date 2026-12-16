@@ -55,12 +55,12 @@ class SalaryRepositoryTest {
 
     @Test
     fun profileStoresIntegerCentavosAndReminderTime() {
-        repository.saveProfile("Ana", 123456L, 98765L, 850L, 8, 30)
+        repository.saveProfile("Ana", 123456L, 98765L, 1000L, 8, 30)
         val profile = repository.getProfile()
         assertEquals("Ana", profile.personName)
         assertEquals(123456L, profile.firstExpectedCents)
         assertEquals(98765L, profile.secondExpectedCents)
-        assertEquals(850L, profile.transportDailyCents)
+        assertEquals(1000L, profile.transportDailyCents)
         assertEquals(8, profile.reminderHour)
         assertEquals(30, profile.reminderMinute)
         assertEquals("manaus-2027", profile.calendarDatasetId)
@@ -68,8 +68,8 @@ class SalaryRepositoryTest {
 
     @Test
     fun profileAndPaymentPersistAcrossRepositoryReopen() {
-        repository.saveProfile("Ana", 12345L, 67890L, 850L, 8, 15)
-        val plan = planner.planMonth(2027, 4, 12345L, 67890L, 850L)[0]
+        repository.saveProfile("Ana", 12345L, 67890L, 1000L, 8, 15)
+        val plan = planner.planMonth(2027, 4, 12345L, 67890L, 1000L)[0]
         repository.syncPlannedInstallments(listOf(plan))
         repository.close()
         repository = SalaryRepository(context)
@@ -79,7 +79,7 @@ class SalaryRepositoryTest {
 
     @Test
     fun installmentGenerationIsIdempotentAndReceivedHistoryIsPreserved() {
-        val april = planner.planMonth(2027, 4, 10000L, 20000L, 850L)
+        val april = planner.planMonth(2027, 4, 10000L, 20000L, 1000L)
         repository.syncPlannedInstallments(april)
         repository.syncPlannedInstallments(april)
         assertEquals(2, repository.listInstallments().size)
@@ -88,7 +88,7 @@ class SalaryRepositoryTest {
         assertNotNull(first)
         val firstId = first!!.id
         repository.markReceived(firstId, 9500L, "2027-04-15")
-        repository.syncPlannedInstallments(planner.planMonth(2027, 4, 50000L, 70000L, 850L))
+        repository.syncPlannedInstallments(planner.planMonth(2027, 4, 50000L, 70000L, 1000L))
 
         val preserved = repository.getInstallment(firstId)!!
         assertEquals("RECEIVED", preserved.status)
@@ -103,26 +103,26 @@ class SalaryRepositoryTest {
 
     @Test
     fun changedExpectedAmountsUpdateOnlyUnpaidSnapshots() {
-        val april = planner.planMonth(2027, 4, 10000L, 20000L, 850L)
+        val april = planner.planMonth(2027, 4, 10000L, 20000L, 1000L)
         repository.syncPlannedInstallments(april)
         repository.markReceived(april[0].id, 11000L, "2027-04-15")
-        repository.syncPlannedInstallments(planner.planMonth(2027, 4, 30000L, 40000L, 850L))
+        repository.syncPlannedInstallments(planner.planMonth(2027, 4, 30000L, 40000L, 1000L))
         assertEquals(10000L, repository.getInstallment(april[0].id)!!.expectedCents)
         assertEquals(40000L, repository.getInstallment(april[1].id)!!.expectedCents)
     }
 
     @Test
     fun profileChangeDoesNotCreateMissingPastInstallments() {
-        val april = planner.planMonth(2027, 4, 10000L, 20000L, 850L)
+        val april = planner.planMonth(2027, 4, 10000L, 20000L, 1000L)
         repository.syncPlannedInstallments(listOf(april[1]))
-        repository.syncPlannedInstallments(planner.planMonth(2027, 4, 30000L, 40000L, 850L), LocalDate.of(2027, 4, 20))
+        repository.syncPlannedInstallments(planner.planMonth(2027, 4, 30000L, 40000L, 1000L), LocalDate.of(2027, 4, 20))
         assertNull(repository.getInstallment(april[0].id))
         assertEquals(40000L, repository.getInstallment(april[1].id)!!.expectedCents)
     }
 
     @Test
     fun paymentReceiptStateCanBeCorrected() {
-        val plan = planner.planMonth(2027, 4, 10000L, 20000L, 850L)[0]
+        val plan = planner.planMonth(2027, 4, 10000L, 20000L, 1000L)[0]
         repository.syncPlannedInstallments(listOf(plan))
         repository.markReceived(plan.id, 9000L, "2027-04-16")
         repository.markUnpaid(plan.id)
@@ -134,7 +134,7 @@ class SalaryRepositoryTest {
 
     @Test
     fun remindersAreUniquePerInstallmentAndCanBeCancelled() {
-        val plan = planner.planMonth(2027, 4, 10000L, 20000L, 850L)[0]
+        val plan = planner.planMonth(2027, 4, 10000L, 20000L, 1000L)[0]
         repository.syncPlannedInstallments(listOf(plan))
         repository.saveReminder(plan.id + ":DUE_DATE", plan.id, "DUE_DATE", "2027-04-15T12:00:00Z", true)
         repository.saveReminder(plan.id + ":DUE_DATE", plan.id, "DUE_DATE", "2027-04-15T13:00:00Z", true)
@@ -145,7 +145,7 @@ class SalaryRepositoryTest {
 
     @Test
     fun reminderIdentityIsStablePerInstallmentAndKind() {
-        val plan = planner.planMonth(2027, 4, 10000L, 20000L, 850L)[0]
+        val plan = planner.planMonth(2027, 4, 10000L, 20000L, 1000L)[0]
         val first = ReminderScheduler.reminderId(plan.id, "DAY_BEFORE")
         val second = ReminderScheduler.reminderId(plan.id, "DUE_DATE")
         assertEquals(first, ReminderScheduler.reminderId(plan.id, "DAY_BEFORE"))
@@ -154,8 +154,8 @@ class SalaryRepositoryTest {
 
     @Test
     fun schedulerReplacesDuplicateAlarmsAndCancelsAfterPayment() {
-        repository.saveProfile("", 10000L, 20000L, 850L, 10, 30)
-        val plan = planner.planMonth(2027, 4, 10000L, 20000L, 850L)[0]
+        repository.saveProfile("", 10000L, 20000L, 1000L, 10, 30)
+        val plan = planner.planMonth(2027, 4, 10000L, 20000L, 1000L)[0]
         repository.syncPlannedInstallments(listOf(plan))
         val installment = repository.getInstallment(plan.id)!!
         val scheduler = ReminderScheduler(context, repository)
@@ -190,7 +190,7 @@ class SalaryRepositoryTest {
     @Test
     @Config(sdk = [26])
     fun reminderSchedulingWorksAtMinimumSupportedAndroidApi() {
-        val plan = planner.planMonth(2027, 4, 10000L, 20000L, 850L)[0]
+        val plan = planner.planMonth(2027, 4, 10000L, 20000L, 1000L)[0]
         repository.syncPlannedInstallments(listOf(plan))
         val installment = repository.getInstallment(plan.id)!!
         ReminderScheduler(context, repository).scheduleInstallment(installment, 9, 0)
@@ -204,7 +204,7 @@ class SalaryRepositoryTest {
     @Test
     fun deniedNotificationPermissionDoesNotScheduleAlarms() {
         Shadows.shadowOf(context as Application).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        val plan = planner.planMonth(2027, 4, 10000L, 20000L, 850L)[0]
+        val plan = planner.planMonth(2027, 4, 10000L, 20000L, 1000L)[0]
         repository.syncPlannedInstallments(listOf(plan))
         val installment = repository.getInstallment(plan.id)!!
         ReminderScheduler(context, repository).scheduleInstallment(installment, 9, 0)
@@ -241,15 +241,15 @@ class SalaryRepositoryTest {
 
     @Test
     fun transportSnapshotAndAbsencesReduceTransportOnly() {
-        val plan = planner.planMonth(2027, 5, 10000L, 20000L, 850L)[1]
+        val plan = planner.planMonth(2027, 5, 10000L, 20000L, 1000L)[1]
         repository.syncPlannedInstallments(listOf(plan))
         val stored = repository.getInstallment(plan.id)!!
-        assertEquals("2027-05-24", stored.transportWeekStart)
-        assertEquals(3, stored.transportWeekBusinessDays)
-        assertEquals(850L, stored.transportDailyCents)
+        assertEquals("2027-05-16", stored.transportWeekStart)
+        assertEquals(9, stored.transportWeekBusinessDays)
+        assertEquals(1000L, stored.transportDailyCents)
         assertEquals(0, stored.absenceCount)
         assertEquals(
-            2550L,
+            9000L,
             InstallmentPlanner.transportCents(
                 stored.transportWeekBusinessDays, stored.absenceCount, stored.transportDailyCents
             )
@@ -260,7 +260,7 @@ class SalaryRepositoryTest {
         assertEquals(1, withAbsence.absenceCount)
         assertEquals(20000L, withAbsence.expectedCents)
         assertEquals(
-            1700L,
+            8000L,
             InstallmentPlanner.transportCents(
                 withAbsence.transportWeekBusinessDays, withAbsence.absenceCount, withAbsence.transportDailyCents
             )
@@ -272,11 +272,12 @@ class SalaryRepositoryTest {
     }
 
     @Test
-    fun absencesAreLimitedToUnpaidInstallmentsAndPaymentWeek() {
-        val plan = planner.planMonth(2027, 5, 10000L, 20000L, 850L)[1]
+    fun absencesAreLimitedToUnpaidInstallmentsAndPaymentPeriod() {
+        val plan = planner.planMonth(2027, 5, 10000L, 20000L, 1000L)[1]
         repository.syncPlannedInstallments(listOf(plan))
 
         assertThrows(IllegalArgumentException::class.java) { repository.addAbsence(plan.id, "2027-06-01") }
+        assertThrows(IllegalArgumentException::class.java) { repository.addAbsence(plan.id, "2027-05-15") }
         assertEquals(0, repository.getInstallment(plan.id)!!.absenceCount)
 
         repository.addAbsence(plan.id, "2027-05-24")
@@ -289,13 +290,13 @@ class SalaryRepositoryTest {
 
     @Test
     fun transportSnapshotKeepsReceivedValueWhileUnpaidInstallmentsFollowProfile() {
-        repository.saveProfile("Ana", 10000L, 20000L, 850L, 9, 0)
-        val april = planner.planMonth(2027, 4, 10000L, 20000L, 850L)
+        repository.saveProfile("Ana", 10000L, 20000L, 1000L, 9, 0)
+        val april = planner.planMonth(2027, 4, 10000L, 20000L, 1000L)
         repository.syncPlannedInstallments(april)
         repository.markReceived(april[0].id, 10000L, "2027-04-15")
-        repository.syncPlannedInstallments(planner.planMonth(2027, 4, 10000L, 20000L, 1000L))
-        assertEquals(850L, repository.getInstallment(april[0].id)!!.transportDailyCents)
-        assertEquals(1000L, repository.getInstallment(april[1].id)!!.transportDailyCents)
+        repository.syncPlannedInstallments(planner.planMonth(2027, 4, 10000L, 20000L, 1200L))
+        assertEquals(1000L, repository.getInstallment(april[0].id)!!.transportDailyCents)
+        assertEquals(1200L, repository.getInstallment(april[1].id)!!.transportDailyCents)
     }
 
     @Test

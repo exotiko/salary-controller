@@ -96,73 +96,95 @@ class CalendarEngineTest {
     @Test
     fun plannerCreatesTwoStableInstallmentSnapshots() {
         val planner = InstallmentPlanner(engine)
-        val plans = planner.planMonth(2027, 4, 125000L, 87500L, 850L)
+        val plans = planner.planMonth(2027, 4, 125000L, 87500L, 1000L)
         assertEquals(2, plans.size)
         assertEquals("profile-1-2027-04-1", plans[0].id)
         assertEquals(LocalDate.of(2027, 4, 15), plans[0].dueDate)
         assertEquals(125000L, plans[0].expectedCents)
-        assertEquals("2027-04-12", plans[0].transportWeekStart)
-        assertEquals(5, plans[0].transportWeekBusinessDays)
-        assertEquals(850L, plans[0].transportDailyCents)
+        assertEquals("2027-04-01", plans[0].transportWeekStart)
+        assertEquals(11, plans[0].transportWeekBusinessDays)
+        assertEquals(1000L, plans[0].transportDailyCents)
         assertEquals("profile-1-2027-04-2", plans[1].id)
         assertEquals(LocalDate.of(2027, 4, 30), plans[1].dueDate)
         assertEquals(87500L, plans[1].expectedCents)
+        assertEquals("2027-04-16", plans[1].transportWeekStart)
+        assertEquals(9, plans[1].transportWeekBusinessDays)
         assertEquals(1, plans[0].calendarVersion)
         assertEquals("manaus-2027", plans[0].calendarDatasetId)
     }
 
     @Test
-    fun transportCountsWholePaymentWeek() {
+    fun transportCountsHalfMonthPeriods() {
         val planner = InstallmentPlanner(engine)
-        val june = planner.planMonth(2027, 6, 1000L, 2000L, 850L)
+        val june = planner.planMonth(2027, 6, 1000L, 2000L, 1000L)
         assertEquals(LocalDate.of(2027, 6, 15), june[0].dueDate)
-        assertEquals("2027-06-14", june[0].transportWeekStart)
-        assertEquals(5, june[0].transportWeekBusinessDays)
+        assertEquals("2027-06-01", june[0].transportWeekStart)
+        assertEquals(11, june[0].transportWeekBusinessDays)
         assertEquals(LocalDate.of(2027, 6, 30), june[1].dueDate)
-        assertEquals("2027-06-28", june[1].transportWeekStart)
-        assertEquals(5, june[1].transportWeekBusinessDays)
+        assertEquals("2027-06-16", june[1].transportWeekStart)
+        assertEquals(11, june[1].transportWeekBusinessDays)
     }
 
     @Test
-    fun transportWeekExcludesListedBusinessDays() {
+    fun halfMonthPeriodsAreBoundedAtDayOneFifteenAndMonthEnd() {
         val planner = InstallmentPlanner(engine)
-        val may = planner.planMonth(2027, 5, 1000L, 2000L, 850L)
+        val january = planner.planMonth(2027, 1, 1000L, 2000L, 1000L)
+        assertEquals("2027-01-01", january[0].transportWeekStart)
+        assertEquals(10, january[0].transportWeekBusinessDays)
+        assertEquals("2027-01-16", january[1].transportWeekStart)
+        assertEquals(10, january[1].transportWeekBusinessDays)
+        val february = planner.planMonth(2027, 2, 1000L, 2000L, 1000L)
+        assertEquals("2027-02-01", february[0].transportWeekStart)
+        assertEquals(8, february[0].transportWeekBusinessDays)
+        assertEquals("2027-02-16", february[1].transportWeekStart)
+        assertEquals(9, february[1].transportWeekBusinessDays)
+        assertEquals(LocalDate.of(2027, 2, 28), InstallmentPlanner.paymentPeriodEnd(2027, 2, 2))
+    }
+
+    @Test
+    fun transportPeriodExcludesListedBusinessDays() {
+        val planner = InstallmentPlanner(engine)
+        val may = planner.planMonth(2027, 5, 1000L, 2000L, 1000L)
         assertEquals(LocalDate.of(2027, 5, 26), may[1].dueDate)
-        assertEquals("2027-05-24", may[1].transportWeekStart)
-        assertEquals(3, may[1].transportWeekBusinessDays)
-        val october = planner.planMonth(2027, 10, 1000L, 2000L, 850L)
-        assertEquals("2027-10-11", october[0].transportWeekStart)
-        assertEquals(3, october[0].transportWeekBusinessDays)
+        assertEquals("2027-05-16", may[1].transportWeekStart)
+        assertEquals(9, may[1].transportWeekBusinessDays)
+        val october = planner.planMonth(2027, 10, 1000L, 2000L, 1000L)
+        assertEquals("2027-10-01", october[0].transportWeekStart)
+        assertEquals(9, october[0].transportWeekBusinessDays)
     }
 
     @Test
-    fun transportWeekCrossesYearBoundaryOnWeekends() {
+    fun decemberSecondHalfEndsAtYearEnd() {
         val planner = InstallmentPlanner(engine)
-        val december = planner.planMonth(2027, 12, 1000L, 2000L, 850L)
+        val december = planner.planMonth(2027, 12, 1000L, 2000L, 1000L)
         assertEquals(LocalDate.of(2027, 12, 30), december[1].dueDate)
-        assertEquals("2027-12-27", december[1].transportWeekStart)
-        assertEquals(4, december[1].transportWeekBusinessDays)
+        assertEquals("2027-12-16", december[1].transportWeekStart)
+        assertEquals(10, december[1].transportWeekBusinessDays)
     }
 
     @Test
     fun transportCentsClampAtZeroAndUseDailyValue() {
-        assertEquals(4250L, InstallmentPlanner.transportCents(5, 0, 850L))
-        assertEquals(3400L, InstallmentPlanner.transportCents(5, 1, 850L))
-        assertEquals(0L, InstallmentPlanner.transportCents(3, 5, 850L))
+        assertEquals(5000L, InstallmentPlanner.transportCents(5, 0, 1000L))
+        assertEquals(4000L, InstallmentPlanner.transportCents(5, 1, 1000L))
+        assertEquals(0L, InstallmentPlanner.transportCents(3, 5, 1000L))
         assertEquals(0L, InstallmentPlanner.transportCents(5, 0, 0L))
         assertThrows(IllegalArgumentException::class.java) { InstallmentPlanner.transportCents(5, 0, -1L) }
     }
 
     @Test
-    fun paymentWeekBusinessDatesListOnlyEligibleDays() {
+    fun paymentPeriodBusinessDatesListOnlyEligibleDays() {
         val planner = InstallmentPlanner(engine)
-        val days = planner.paymentWeekBusinessDates(LocalDate.of(2027, 5, 24))
+        val days = planner.paymentPeriodBusinessDates(2027, 5, 2)
         assertEquals(
-            listOf(LocalDate.of(2027, 5, 24), LocalDate.of(2027, 5, 25), LocalDate.of(2027, 5, 26)),
+            listOf(
+                LocalDate.of(2027, 5, 17), LocalDate.of(2027, 5, 18), LocalDate.of(2027, 5, 19),
+                LocalDate.of(2027, 5, 20), LocalDate.of(2027, 5, 21), LocalDate.of(2027, 5, 24),
+                LocalDate.of(2027, 5, 25), LocalDate.of(2027, 5, 26), LocalDate.of(2027, 5, 31)
+            ),
             days
         )
         assertThrows(CalendarEngine.OutsideCalendarCoverageException::class.java) {
-            planner.paymentWeekBusinessDates(LocalDate.of(2028, 1, 3))
+            planner.paymentPeriodBusinessDates(2028, 1, 1)
         }
     }
 }

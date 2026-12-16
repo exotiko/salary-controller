@@ -56,7 +56,7 @@ The app SHALL let the user record whether each installment is unpaid or received
 - **THEN** the app updates that installment's stored payment details and reminder state consistently
 
 ### Requirement: Keep salary information and receipts local
-The app SHALL store salary profile data (including the daily transport value), payment records (including transport amounts and absences), reminder settings, and receipt files on the Android device and SHALL NOT transmit them to a remote service in the first release.
+The app SHALL store salary profile data (including the daily transport value), payment records (including transport amounts and absences), reminder settings, and receipt files on the Android device and SHALL NOT transmit them to a remote service. The optional manual update check SHALL contact only the configured local update server and SHALL send no salary, payment, absence, reminder, or receipt data.
 
 #### Scenario: Use the app without network access
 - **WHEN** the device has no network connection
@@ -65,6 +65,10 @@ The app SHALL store salary profile data (including the daily transport value), p
 #### Scenario: Inspect app data flows
 - **WHEN** the app is used in the first release
 - **THEN** salary amounts, transport amounts, payment details, and receipt contents are not uploaded to a cloud or application server
+
+#### Scenario: Manual update check stays local
+- **WHEN** the user requests an update check
+- **THEN** the app contacts only the configured local update server to fetch update metadata and the APK and sends no salary, payment, absence, reminder, or receipt data
 
 #### Scenario: User clears app data or uninstalls
 - **WHEN** Android app data is cleared or the app is uninstalled
@@ -83,27 +87,31 @@ The app SHALL let the user configure a fixed transport value per business day, s
 - **WHEN** the configured transport value per business day is zero
 - **THEN** generated installments show zero expected transport
 
-### Requirement: Calculate transport from the installment payment week
-The app SHALL calculate each installment's transport from the Monday-through-Sunday calendar week containing the installment's adjusted due date, counting that week's business days under the selected Manaus 2027 calendar.
+### Requirement: Calculate transport from the installment half-month period
+The app SHALL calculate the first installment's transport from day 1 through day 15 of the month and the second installment's transport from day 16 through the last day of the month, counting the business days of that half-month period under the selected Manaus 2027 calendar.
 
-#### Scenario: Payment week counts the whole week
-- **WHEN** an installment's adjusted due date is Tuesday 15 June 2027
-- **THEN** its payment week is Monday 14 June through Sunday 20 June 2027 and all 5 business days of that week count
+#### Scenario: First installment counts from day 1
+- **WHEN** the January 2027 first installment is generated
+- **THEN** its transport period is 1 January through 15 January 2027 and its 10 business days count
 
-#### Scenario: Listed non-business days inside the payment week reduce transport
-- **WHEN** an installment's adjusted due date is Wednesday 26 May 2027
-- **THEN** its payment week is 24 May through 30 May 2027 and only 24, 25 and 26 May count as business days because 27 and 28 May are excluded by the selected calendar
+#### Scenario: Second installment counts from day 16 to month end
+- **WHEN** the January 2027 second installment is generated
+- **THEN** its transport period is 16 January through 31 January 2027 and its 10 business days count
 
-#### Scenario: Payment week crossing a month boundary
-- **WHEN** an installment's Monday-through-Sunday payment week spans two calendar months
-- **THEN** business days from both months count when they are covered by the selected calendar
+#### Scenario: Listed non-business days inside the period reduce transport
+- **WHEN** the May 2027 second installment is generated
+- **THEN** its transport period is 16 May through 31 May 2027 and 17, 18, 19, 20, 21, 24, 25, 26 and 31 May count as business days because 27 and 28 May are excluded by the selected calendar
 
-#### Scenario: Payment week with a weekday outside calendar coverage
-- **WHEN** a Monday-through-Friday date in the payment week is not covered by the selected calendar
+#### Scenario: February period ends on the last calendar day
+- **WHEN** the February 2027 second installment is generated
+- **THEN** its transport period is 16 February through 28 February 2027
+
+#### Scenario: Period with a weekday outside calendar coverage
+- **WHEN** a weekday in the half-month period is not covered by the selected calendar
 - **THEN** the app flags the transport as needing calendar confirmation instead of assuming the day is a business day
 
 ### Requirement: Snapshot transport values with the installment
-The app SHALL snapshot the payment week start, business-day count and daily transport value with each installment. Transport SHALL equal the snapshot business-day count minus recorded absences, clamped to zero, multiplied by the snapshot daily value.
+The app SHALL snapshot the period start, business-day count and daily transport value with each installment. Transport SHALL equal the snapshot business-day count minus recorded absences, clamped to zero, multiplied by the snapshot daily value.
 
 #### Scenario: Changing the daily transport value
 - **WHEN** the user saves a different daily transport value
@@ -114,18 +122,18 @@ The app SHALL snapshot the payment week start, business-day count and daily tran
 - **THEN** the computed transport is zero
 
 ### Requirement: Deduct absences from transport only
-The app SHALL let the user record absence dates per installment, restricted to business days of that installment's payment week. Each absence SHALL deduct one daily transport value from the installment's transport amount only and SHALL NOT change the salary amount or the due date. Transport SHALL NOT drop below zero. Absence changes SHALL be allowed only while the installment is unpaid; received installments keep their transport snapshot until reopened.
+The app SHALL let the user record absence dates per installment, restricted to business days of that installment's half-month period. Each absence SHALL deduct one daily transport value from the installment's transport amount only and SHALL NOT change the salary amount or the due date. Transport SHALL NOT drop below zero. Absence changes SHALL be allowed only while the installment is unpaid; received installments keep their transport snapshot until reopened.
 
 #### Scenario: Record an absence
-- **WHEN** the user marks a business day of the installment's payment week as an absence
+- **WHEN** the user marks a business day of the installment's half-month period as an absence
 - **THEN** that installment's transport decreases by one daily transport value and its salary amount stays unchanged
 
-#### Scenario: Absence outside the payment week or on a non-business day
-- **WHEN** the user attempts to record an absence on a weekend, a listed calendar date, or a date outside the installment's payment week
+#### Scenario: Absence outside the period or on a non-business day
+- **WHEN** the user attempts to record an absence on a weekend, a listed calendar date, or a date outside the installment's half-month period
 - **THEN** the app rejects it and leaves the transport amount unchanged
 
 #### Scenario: Absences exceed available business days
-- **WHEN** the number of recorded absences reaches or exceeds the payment week's business-day count
+- **WHEN** the number of recorded absences reaches or exceeds the period's business-day count
 - **THEN** the installment's transport amount is zero and never negative
 
 #### Scenario: Absence changes on a received installment
@@ -140,8 +148,8 @@ Each installment SHALL display the expected salary amount, the expected transpor
 - **THEN** the app shows expected salary, expected transport, and their total in Brazilian reais
 
 #### Scenario: Transport basis shown
-- **WHEN** an installment has a payment-week snapshot
-- **THEN** the app shows the payment week's business-day count and the number of recorded absences that produced the transport amount
+- **WHEN** an installment has a half-month period snapshot
+- **THEN** the app shows the period's business-day count and the number of recorded absences that produced the transport amount
 
 #### Scenario: Received amount is merged
 - **WHEN** the user records a received payment

@@ -23,21 +23,21 @@ See `proposal.md` for motivation and `specs/salary-payments/spec.md` for require
 
 ## Decisions
 
-### Payment week anchor
+### Half-month period anchor
 
-The payment week starts on the Monday of the ISO week containing the installment's adjusted due date and ends the following Sunday. `InstallmentPlanner` counts business days by evaluating all seven dates: Saturday and Sunday are non-business by definition; a Monday-to-Friday date evaluated as outside calendar coverage raises `CalendarEngine.OutsideCalendarCoverageException` instead of being assumed a business day. Every 2027 payment week is fully covered by the bundled calendar (the December 30 week only crosses into 1-2 January 2028 on weekend days). Alternative half-month windows (1-15, 16-end) and whole-month transport on one installment were rejected during exploration.
+The first installment's transport period runs from day 1 through day 15 of its month; the second installment's period runs from day 16 through the last day of the month (28 February 2027). `InstallmentPlanner` counts business days by evaluating every date in the period: Saturday and Sunday are non-business by definition; a weekday evaluated as outside calendar coverage raises `CalendarEngine.OutsideCalendarCoverageException` instead of being assumed a business day. The legacy `transport_week_start` column stores the period start date (day 1 or day 16).
 
 ### Transport snapshot and formula
 
-The installment stores `transport_week_start`, `transport_week_business_days` and `transport_daily_cents` as a snapshot. Transport is computed as `max(0, transport_week_business_days - absence_count) * transport_daily_cents`. Absence dates live in a separate table so the formula stays derivable and no stale stored total can drift. Because the daily value and week count are snapshotted, received installments keep their amount when the profile changes; unpaid installments are recomputed by the existing "update unpaid future installments" flow.
+The installment stores `transport_week_start`, `transport_week_business_days` and `transport_daily_cents` as a snapshot. Transport is computed as `max(0, transport_week_business_days - absence_count) * transport_daily_cents`. Absence dates live in a separate table so the formula stays derivable and no stale stored total can drift. Because the daily value and day count are snapshotted, received installments keep their amount when the profile changes; unpaid installments are recomputed by the existing "update unpaid future installments" flow on startup and profile save.
 
 ### Absences
 
-`installment_absence` rows are unique per installment and date and cascade on installment deletion. The UI only offers the payment week's business days as selectable dates. The repository enforces that the installment exists, is `UNPAID`, and that the date falls inside the stored payment week; the UI additionally validates the date with `CalendarEngine` before writing. Editing absences on a received installment requires reopening it first, matching the existing snapshot rule.
+`installment_absence` rows are unique per installment and date and cascade on installment deletion. The UI only offers the half-month period's business days as selectable dates. The repository enforces that the installment exists, is `UNPAID`, and that the date falls inside the installment's half-month period; the UI additionally validates the date with `CalendarEngine` before writing. Editing absences on a received installment requires reopening it first, matching the existing snapshot rule.
 
 ### Display and merged received amount
 
-Cards show ledger rows instead of three columns (three currency columns do not fit a 411dp phone at readable sizes): Salário, Transporte with a basis line such as `Semana 24-30/05 - 3 dias úteis - 1 falta`, then a divider and Total. A received installment additionally shows the merged received amount with its date; the received dialog is labelled `Valor recebido (salário + transporte)`. Zero transport is displayed as `R$ 0,00` with its day basis so the absence of transport is explicit.
+Cards show ledger rows instead of three columns (three currency columns do not fit a 411dp phone at readable sizes): Salário, Transporte with a basis line such as `Período 16/05–31/05 - 9 dias úteis - 1 falta`, then a divider and Total. A received installment additionally shows the merged received amount with its date; the received dialog is labelled `Valor recebido (salário + transporte)`. Zero transport is displayed as `R$ 0,00` with its day basis so the absence of transport is explicit.
 
 ### Database migration
 
@@ -57,8 +57,8 @@ The UI caption becomes `Calendário selecionado: Manaus 2027`. Dataset metadata 
 
 ## Risks / Trade-offs
 
-- **[Only the two payment weeks carry transport]** → The user confirmed this pay structure; counts are pinned in tests (2027: 115 paid transport days). The basis line shows the week range so the rule is visible.
-- **[Cross-month payment weeks]** → The December 30 week ends in January; June 30 pays 1-2 July. The week range on the card makes this explicit.
+- **[Transport is split into two half-month periods]** → The first installment counts days 1-15 and the second counts day 16 to month end; counts are pinned in tests. The basis line shows the period range so the rule is visible.
+- **[Unpaid snapshots from the previous Monday-Sunday rule]** → Startup refreshes unpaid future snapshots with the half-month calculation while received records and the saved profile stay untouched.
 - **[Absences forgotten before marking received]** → Absence editing is blocked on received installments; the user can reopen, adjust and record again.
 - **[Legacy rows show zero transport]** → Unpaid months regenerate on demand and on profile save; received history intentionally stays as recorded.
 - **[Source id rename could break audits]** → Only metadata changes; tests validate every entry references an existing source id and preserve the transcribed labels.

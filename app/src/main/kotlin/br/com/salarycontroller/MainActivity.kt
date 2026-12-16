@@ -2,6 +2,7 @@ package br.com.salarycontroller
 
 import android.Manifest
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -33,6 +34,12 @@ import br.com.salarycontroller.data.SalaryProfile
 import br.com.salarycontroller.data.SalaryRepository
 import br.com.salarycontroller.notifications.ReminderScheduler
 import br.com.salarycontroller.receipts.ReceiptStore
+import br.com.salarycontroller.updates.AppVersion
+import br.com.salarycontroller.updates.UpdateInstallAction
+import br.com.salarycontroller.updates.UpdateInstaller
+import br.com.salarycontroller.updates.UpdateManager
+import br.com.salarycontroller.updates.UpdateManifest
+import br.com.salarycontroller.updates.UpdateSettings
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.NumberFormat
@@ -54,6 +61,7 @@ class MainActivity : ComponentActivity() {
     private var mediumTypeface: Typeface? = null
     private lateinit var repository: SalaryRepository
     private lateinit var planner: InstallmentPlanner
+    private lateinit var updateManager: UpdateManager
     private lateinit var content: LinearLayout
     private var pendingReceiptInstallmentId: String? = null
     private var selectedMonth: YearMonth? = null
@@ -81,6 +89,7 @@ class MainActivity : ComponentActivity() {
             showFatal("Não foi possível carregar o calendário 2027: " + e.message)
             return
         }
+        updateManager = UpdateManager(this)
 
         val scroll = ScrollView(this)
         scroll.setFillViewport(true)
@@ -98,11 +107,14 @@ class MainActivity : ComponentActivity() {
         content.setPadding(dp(24), dp(20), dp(24), dp(24))
         scroll.addView(content)
         setContentView(scroll)
+        // Refresh unpaid snapshots created by the earlier payment-week calculation.
+        updateUnpaidFutureInstallments(repository.getProfile())
         requestNotificationPermissionIfNeeded()
         render()
     }
 
     override fun onDestroy() {
+        if (this::updateManager.isInitialized) updateManager.close()
         if (this::repository.isInitialized) repository.close()
         super.onDestroy()
     }
@@ -135,6 +147,7 @@ class MainActivity : ComponentActivity() {
             )
         }
         addToContent(textAction("Ativar lembretes do sistema") { requestNotificationPermissionIfNeeded(true) }, 4)
+        addToContent(textAction("Atualizar app") { showUpdateDialog() }, 4)
 
         val installments = repository.listInstallments()
         addSectionHeader(installments.size)
@@ -334,14 +347,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun transportBasis(installment: Installment): String {
-        val weekStartText = installment.transportWeekStart ?: return "Semana não calculada"
-        val start = LocalDate.parse(weekStartText)
-        val end = start.plusDays(6)
+        val periodStartText = installment.transportWeekStart ?: return "Período não calculado"
+        val start = LocalDate.parse(periodStartText)
+        val end = InstallmentPlanner.paymentPeriodEnd(installment.year, installment.month, installment.sequence)
         val days = installment.transportWeekBusinessDays.toString() +
             if (installment.transportWeekBusinessDays == 1) " dia útil" else " dias úteis"
         val absences = if (installment.absenceCount == 0) "" else
             " · " + installment.absenceCount + if (installment.absenceCount == 1) " falta" else " faltas"
-        return "Semana " + start.format(DAY_MONTH_FORMAT) + "–" + end.format(DAY_MONTH_FORMAT) +
+        return "Período " + start.format(DAY_MONTH_FORMAT) + "–" + end.format(DAY_MONTH_FORMAT) +
             " · " + days + absences
     }
 
@@ -532,14 +545,12 @@ class MainActivity : ComponentActivity() {
             toast("Reabra a parcela para editar ausências")
             return
         }
-        val weekStartText = installment.transportWeekStart
-        if (weekStartText == null) {
-            toast("Gere as parcelas novamente para calcular a semana de transporte")
+        if (installment.transportWeekStart == null) {
+            toast("Gere as parcelas novamente para calcular o período de transporte")
             return
         }
-        val weekStart = LocalDate.parse(weekStartText)
         val businessDays: List<LocalDate> = try {
-            planner.paymentWeekBusinessDates(weekStart)
+            planner.paymentPeriodBusinessDates(installment.year, installment.month, installment.sequence)
         } catch (e: RuntimeException) {
             toast(e.message)
             return
@@ -650,6 +661,147 @@ class MainActivity : ComponentActivity() {
                 ),
                 today
             )
+        }
+    }
+
+    private fun showUpdateDialog() {
+        val settings = UpdateSettings(this)
+        val form = formLayout()
+
+        val serverUrl = field("http://192.168.0.10:8080")
+        serverUrl.setInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        serverUrl.setText(settings.getServerUrl() ?: "")
+        addLabeledField(form, "Servidor local (rede local)", serverUrl, 8)
+
+        val status = newText("Informe o servidor local e toque em verificar.", 13f, sans(), color(R.color.secondary))
+        form.addView(status, wrapParams(12))
+
+        var availableManifest: UpdateManifest? = null
+
+        val saveButton = actionButton("Salvar endereço", R.drawable.bg_button_secondary,
+            R.color.ink, 15f) {}
+        val checkButton = actionButton("Verificar atualização", R.drawable.bg_button_primary,
+            R.color.card, 15f) {}
+        val installButton = actionButton("Baixar e instalar", R.drawable.bg_button_ink,
+            R.color.ink_soft, 15f) {}
+        installButton.visibility = View.GONE
+        form.addView(saveButton, wrapParams(8))
+        form.addView(checkButton, wrapParams(8))
+        form.addView(installButton, wrapParams(8))
+
+        saveButton.setOnClickListener {
+            try {
+                val normalized = settings.saveServerUrl(serverUrl.text.toString())
+                serverUrl.setText(normalized)
+                status.setText("Endereço salvo.")
+            } catch (e: IllegalArgumentException) {
+                status.setText(e.message ?: "Endereço inválido.")
+            }
+        }
+
+        checkButton.setOnClickListener {
+            val baseUrl = try {
+                settings.saveServerUrl(serverUrl.text.toString())
+            } catch (e: IllegalArgumentException) {
+                status.setText(e.message ?: "Endereço inválido.")
+                return@setOnClickListener
+            }
+            serverUrl.setText(baseUrl)
+            availableManifest = null
+            installButton.visibility = View.GONE
+            setUpdateControls(saveButton, checkButton, installButton, false)
+            status.setText("Verificando atualização…")
+            updateManager.checkForUpdate(baseUrl) { result ->
+                if (isFinishing || isDestroyed) return@checkForUpdate
+                setUpdateControls(saveButton, checkButton, installButton, true)
+                result.fold(
+                    onSuccess = { manifest ->
+                        if (manifest.isNewerThan(AppVersion.versionCode(this))) {
+                            availableManifest = manifest
+                            installButton.visibility = View.VISIBLE
+                            installButton.isEnabled = true
+                            val notes = manifest.notes?.let { "\n$it" } ?: ""
+                            status.setText("Versão " + manifest.versionName + " disponível." + notes)
+                        } else {
+                            status.setText("O app já está atualizado (" + AppVersion.versionName(this) + ").")
+                        }
+                    },
+                    onFailure = { error ->
+                        status.setText("Não foi possível verificar: " + (error.message ?: "falha na rede"))
+                    }
+                )
+            }
+        }
+
+        installButton.setOnClickListener {
+            val manifest = availableManifest
+            val baseUrl = settings.getServerUrl()
+            if (manifest == null || baseUrl == null) {
+                status.setText("Verifique uma atualização primeiro.")
+                return@setOnClickListener
+            }
+            setUpdateControls(saveButton, checkButton, installButton, false)
+            status.setText("Baixando e verificando atualização…")
+            updateManager.downloadUpdate(
+                baseUrl, manifest, AppVersion.versionCode(this),
+                { downloaded, total ->
+                    if (!isFinishing && !isDestroyed) {
+                        if (total != null && total > 0) {
+                            val percent = ((downloaded * 100) / total).coerceIn(0, 100)
+                            status.setText("Baixando atualização… $percent%")
+                        } else {
+                            status.setText("Baixando atualização…")
+                        }
+                    }
+                }
+            ) { result ->
+                if (isFinishing || isDestroyed) return@downloadUpdate
+                setUpdateControls(saveButton, checkButton, installButton, true)
+                result.fold(
+                    onSuccess = {
+                        status.setText("Atualização baixada e verificada.")
+                        launchVerifiedUpdateInstaller()
+                    },
+                    onFailure = { error ->
+                        status.setText("Falha na atualização: " + (error.message ?: "download inválido"))
+                    }
+                )
+            }
+        }
+
+        val scroll = ScrollView(this)
+        scroll.addView(form)
+        showDialog(
+            dialogBuilder()
+                .setTitle("Atualizar app")
+                .setView(scroll)
+                .setNegativeButton("Fechar", null)
+        )
+    }
+
+    private fun setUpdateControls(
+        saveButton: Button,
+        checkButton: Button,
+        installButton: Button,
+        enabled: Boolean
+    ) {
+        saveButton.isEnabled = enabled
+        checkButton.isEnabled = enabled
+        installButton.isEnabled = enabled && installButton.visibility == View.VISIBLE
+    }
+
+    private fun launchVerifiedUpdateInstaller() {
+        val action = UpdateInstaller.resolveInstallAction(this)
+        try {
+            when (action) {
+                is UpdateInstallAction.RequestInstallPermission -> {
+                    toast("Permita instalar apps desconhecidos para este app e tente novamente")
+                    startActivity(action.intent)
+                }
+                is UpdateInstallAction.OpenInstaller -> startActivity(action.intent)
+            }
+        } catch (e: ActivityNotFoundException) {
+            toast("Instalador do sistema indisponível")
         }
     }
 

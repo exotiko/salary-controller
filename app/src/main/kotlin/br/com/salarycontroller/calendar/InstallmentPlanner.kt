@@ -2,7 +2,7 @@ package br.com.salarycontroller.calendar
 
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.temporal.TemporalAdjusters
+import java.time.YearMonth
 import java.util.Locale
 
 class InstallmentPlanner(private val calendar: CalendarEngine) {
@@ -33,29 +33,33 @@ class InstallmentPlanner(private val calendar: CalendarEngine) {
     ) {
         val nominal = calendar.nominalDate(year, month, sequence)
         val due = calendar.dueDate(year, month, sequence)
-        val weekStart = paymentWeekStart(due)
-        val weekBusinessDays = paymentWeekBusinessDates(weekStart).size
+        val periodStart = paymentPeriodStart(year, month, sequence)
+        val periodBusinessDays = paymentPeriodBusinessDates(year, month, sequence).size
         val id = String.format(Locale.ROOT, "profile-1-%04d-%02d-%d", year, month, sequence)
         plans.add(
             PlannedInstallment(
                 id, year, month, sequence, nominal, due, expectedCents,
-                CALENDAR_VERSION, "manaus-2027", weekStart, weekBusinessDays, transportDailyCents
+                CALENDAR_VERSION, "manaus-2027", periodStart, periodBusinessDays, transportDailyCents
             )
         )
     }
 
-    /** Business days of the Monday-through-Sunday week; weekday gaps outside coverage fail. */
-    fun paymentWeekBusinessDates(weekStart: LocalDate): List<LocalDate> {
-        val dates = ArrayList<LocalDate>(5)
-        for (offset in 0 until 7) {
-            val day = weekStart.plusDays(offset.toLong())
+    /** Business days of the half-month period; weekday gaps outside coverage fail. */
+    fun paymentPeriodBusinessDates(year: Int, month: Int, sequence: Int): List<LocalDate> {
+        val start = paymentPeriodStart(year, month, sequence)
+        val end = paymentPeriodEnd(year, month, sequence)
+        val dates = ArrayList<LocalDate>(12)
+        var day = start
+        while (!day.isAfter(end)) {
             val weekday = day.dayOfWeek
-            if (weekday == DayOfWeek.SATURDAY || weekday == DayOfWeek.SUNDAY) continue
-            val result = calendar.evaluate(day)
-            if (result.businessDay == null) {
-                throw CalendarEngine.OutsideCalendarCoverageException(day.year)
+            if (weekday != DayOfWeek.SATURDAY && weekday != DayOfWeek.SUNDAY) {
+                val result = calendar.evaluate(day)
+                if (result.businessDay == null) {
+                    throw CalendarEngine.OutsideCalendarCoverageException(day.year)
+                }
+                if (result.isBusinessDay) dates.add(day)
             }
-            if (result.isBusinessDay) dates.add(day)
+            day = day.plusDays(1)
         }
         return dates
     }
@@ -70,11 +74,12 @@ class InstallmentPlanner(private val calendar: CalendarEngine) {
         @JvmField val expectedCents: Long,
         @JvmField val calendarVersion: Int,
         @JvmField val calendarDatasetId: String,
-        weekStartDate: LocalDate,
+        periodStartDate: LocalDate,
         @JvmField val transportWeekBusinessDays: Int,
         @JvmField val transportDailyCents: Long
     ) {
-        @JvmField val transportWeekStart: String = weekStartDate.toString()
+        /** First day of the half-month transport period (legacy column name: transport_week_start). */
+        @JvmField val transportWeekStart: String = periodStartDate.toString()
     }
 
     companion object {
@@ -82,8 +87,18 @@ class InstallmentPlanner(private val calendar: CalendarEngine) {
         const val CALENDAR_VERSION = 1
 
         @JvmStatic
-        fun paymentWeekStart(dueDate: LocalDate): LocalDate =
-            dueDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        fun paymentPeriodStart(year: Int, month: Int, sequence: Int): LocalDate {
+            require(sequence == 1 || sequence == 2) { "Installment number must be 1 or 2." }
+            val yearMonth = YearMonth.of(year, month)
+            return yearMonth.atDay(if (sequence == 1) 1 else 16)
+        }
+
+        @JvmStatic
+        fun paymentPeriodEnd(year: Int, month: Int, sequence: Int): LocalDate {
+            require(sequence == 1 || sequence == 2) { "Installment number must be 1 or 2." }
+            val yearMonth = YearMonth.of(year, month)
+            return if (sequence == 1) yearMonth.atDay(15) else yearMonth.atEndOfMonth()
+        }
 
         @JvmStatic
         fun transportCents(weekBusinessDays: Int, absenceCount: Int, dailyCents: Long): Long {

@@ -355,12 +355,18 @@ class SalaryRepository(context: Context) : AutoCloseable {
     }
 
     private fun requireDateInPaymentWeek(installment: Installment, absenceDate: String) {
-        val weekStartText = installment.transportWeekStart
-            ?: throw IllegalStateException("Installment has no transport payment week.")
-        val weekStart = LocalDate.parse(weekStartText)
+        if (installment.transportWeekStart == null) {
+            throw IllegalStateException("Installment has no transport payment period.")
+        }
+        val periodStart = InstallmentPlanner.paymentPeriodStart(
+            installment.year, installment.month, installment.sequence
+        )
+        val periodEnd = InstallmentPlanner.paymentPeriodEnd(
+            installment.year, installment.month, installment.sequence
+        )
         val date = LocalDate.parse(absenceDate)
-        if (date.isBefore(weekStart) || date.isAfter(weekStart.plusDays(6))) {
-            throw IllegalArgumentException("Absence date is outside the payment week.")
+        if (date.isBefore(periodStart) || date.isAfter(periodEnd)) {
+            throw IllegalArgumentException("Absence date is outside the payment period.")
         }
     }
 
