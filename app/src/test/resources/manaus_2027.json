@@ -1,0 +1,65 @@
+{
+  "datasetId": "manaus-2027",
+  "version": 1,
+  "timeZone": "America/Manaus",
+  "coverage": {
+    "start": "2027-01-01",
+    "end": "2027-12-31",
+    "year": 2027,
+    "status": "user-selected-workplace-calendar; source labels transcribed without legal reclassification",
+    "completeness": "selected-date-list",
+    "missingCategories": ["calendar years other than 2027"]
+  },
+  "scope": "User-selected Manaus 2027 calendar for business-day calculations. Do not generalize to other employers or years.",
+  "sources": [
+    {
+      "sourceId": "manaus-2027-source",
+      "title": "Calendário Manaus 2027",
+      "sourceType": "user-provided-image",
+      "sourceLabel": "Internal Information",
+      "uri": null,
+      "coverageYear": 2027,
+      "legalAuthority": "user-selected workplace-calendar; source labels retained",
+      "notes": "Image supplied by the user in this conversation. The transcription is in manaus-2027.md."
+    }
+  ],
+  "entries": [
+    { "entryId": "new-year", "date": "2027-01-01", "name": "Ano Novo", "sourceCategory": "Feriados nacionais", "kind": "holiday", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "carnival-bridge", "date": "2027-02-08", "name": "Carnaval", "sourceCategory": "Dias ponte", "kind": "workplace-bridge-day", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "carnival-local", "date": "2027-02-09", "name": "Carnaval", "sourceCategory": "Feriados locais", "kind": "local-holiday-as-labeled-by-source", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed; legal-status-not-verified-from-image", "sourceId": "manaus-2027-source" },
+    { "entryId": "ash-wednesday", "date": "2027-02-10", "name": "Quarta de Cinzas", "sourceCategory": ["Feriados locais", "Dias ponte"], "kind": "partial-day-and-workplace-bridge-day", "endsAtLocal": "12:00", "businessDayEffect": "exclude_if_selected", "reviewStatus": "whole date excluded per user-selected calendar policy; source notes until noon", "sourceId": "manaus-2027-source" },
+    { "entryId": "good-friday", "date": "2027-03-26", "name": "Paixão de Cristo", "sourceCategory": "Feriados nacionais", "kind": "holiday-as-labeled-by-source", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed; legal-jurisdiction-label-not-verified", "sourceId": "manaus-2027-source", "notes": "The image's national label is preserved as source text, not an independent legal conclusion." },
+    { "entryId": "tiradentes-national", "date": "2027-04-21", "name": "Tiradentes", "sourceCategory": "Feriados nacionais", "kind": "national-holiday-as-labeled-by-source", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed; conflicts-with-moved-date-entry", "sourceId": "manaus-2027-source" },
+    { "entryId": "tiradentes-moved", "date": "2027-04-23", "name": "Tiradentes", "sourceCategory": "Mudança de feriado", "kind": "possible-moved-workplace-holiday", "businessDayEffect": "exclude_if_selected", "reviewStatus": "both April 21 and 23 excluded per selected source; source labels retained", "sourceId": "manaus-2027-source", "notes": "The image also lists 21 April as Tiradentes; both dates are used for the selected 2027 calendar." },
+    { "entryId": "labour-day", "date": "2027-05-01", "name": "Dia do Trabalho", "sourceCategory": "Feriados nacionais", "kind": "holiday", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "corpus-christi", "date": "2027-05-27", "name": "Corpus Christi", "sourceCategory": "Feriados locais", "kind": "local-holiday-as-labeled-by-source", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed; legal-status-not-verified-from-image", "sourceId": "manaus-2027-source" },
+    { "entryId": "corpus-christi-bridge", "date": "2027-05-28", "name": "Corpus Christi", "sourceCategory": "Dias ponte", "kind": "workplace-bridge-day", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "amazonas-elevation", "date": "2027-09-05", "name": "Elevação do Amazonas", "sourceCategory": "Feriados locais", "kind": "local-holiday-as-labeled-by-source", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed; official-law-source-listed-in-sources-md", "sourceId": "manaus-2027-source" },
+    { "entryId": "independence-bridge", "date": "2027-09-06", "name": "Dia da Independência", "sourceCategory": "Dias ponte", "kind": "workplace-bridge-day", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "independence-day", "date": "2027-09-07", "name": "Independência do Brasil", "sourceCategory": "Feriados nacionais", "kind": "holiday", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "aparecida-bridge", "date": "2027-10-11", "name": "N. Sra. Aparecida", "sourceCategory": "Dias ponte", "kind": "workplace-bridge-day", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "aparecida-day", "date": "2027-10-12", "name": "N. Sra. Aparecida", "sourceCategory": "Feriados nacionais", "kind": "holiday", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "manaus-anniversary", "date": "2027-10-24", "name": "Aniversário de Manaus", "sourceCategory": "Feriados locais", "kind": "local-holiday-as-labeled-by-source", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed; legal-status-not-verified-from-image", "sourceId": "manaus-2027-source" },
+    { "entryId": "finados-bridge", "date": "2027-11-01", "name": "Dia dos Finados", "sourceCategory": "Dias ponte", "kind": "workplace-bridge-day", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "finados", "date": "2027-11-02", "name": "Dia dos Finados", "sourceCategory": "Feriados nacionais", "kind": "holiday", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "republic-day", "date": "2027-11-15", "name": "Proclamação da República", "sourceCategory": "Feriados nacionais", "kind": "holiday", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "black-awareness", "date": "2027-11-20", "name": "Consciência Negra", "sourceCategory": "Feriados nacionais", "kind": "holiday", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "christmas-eve-bridge", "date": "2027-12-24", "name": "Natal", "sourceCategory": "Dias ponte", "kind": "workplace-bridge-day", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "christmas", "date": "2027-12-25", "name": "Natal", "sourceCategory": "Feriados nacionais", "kind": "holiday", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" },
+    { "entryId": "conception-day", "date": "2027-12-08", "name": "N. Sra. Conceição", "sourceCategory": "Feriados locais", "kind": "local-holiday-as-labeled-by-source", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed; legal-status-not-verified-from-image", "sourceId": "manaus-2027-source" },
+    { "entryId": "new-year-eve-bridge", "date": "2027-12-31", "name": "Ano Novo", "sourceCategory": "Dias ponte", "kind": "workplace-bridge-day", "businessDayEffect": "exclude_if_selected", "reviewStatus": "image-transcribed", "sourceId": "manaus-2027-source" }
+  ],
+  "summaryFromSource": {
+    "nationalHolidayCount": 10,
+    "bridgeDayCount": 8,
+    "daysInYear": 365,
+    "workingDays": 251,
+    "daysWorkedToCompensate": 243
+  },
+  "knownIssues": [
+    "The source lists Tiradentes on both 21 April and 23 April; both are excluded for the user-selected 2027 calendar, and the original source labels are retained.",
+    "The source labels Good Friday as national; this transcription preserves the source label but does not independently confirm legal classification.",
+    "Ash Wednesday is listed as until noon and also as a bridge day; the selected date-only salary calendar excludes the whole day while retaining the source's noon note.",
+    "Bridge days are excluded only because the user selected this workplace calendar for 2027; do not generalize them to another employer or year."
+  ]
+}

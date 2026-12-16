@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Warm paper ramp, one accent (ember), toned semantics. -->
+    <color name="paper">#F7F4EE</color>
+    <color name="card">#FDFBF7</color>
+    <color name="raised">#EFE9DF</color>
+    <color name="raised_pressed">#E5DDD0</color>
+    <color name="hairline">#E6E0D5</color>
+    <color name="ink">#1F1B16</color>
+    <color name="ink_pressed">#332E27</color>
+    <color name="ink_soft">#FBF9F4</color>
+    <color name="secondary">#5E554A</color>
+    <color name="muted">#6A6154</color>
+    <color name="accent">#B4531F</color>
+    <color name="accent_pressed">#9A461A</color>
+    <color name="received">#15803D</color>
+    <color name="danger">#A03A2A</color>
+</resources>
