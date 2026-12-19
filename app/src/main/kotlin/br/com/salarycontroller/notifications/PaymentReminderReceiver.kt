@@ -58,7 +58,6 @@ class PaymentReminderReceiver : BroadcastReceiver() {
                 builder.setSmallIcon(android.R.drawable.ic_dialog_info)
                     .setContentTitle(title).setContentText(body).setAutoCancel(true).setContentIntent(content).build()
             )
-            repository.disableReminder(reminderId)
         } finally {
             repository.close()
         }

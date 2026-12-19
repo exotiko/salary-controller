@@ -6,8 +6,10 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import br.com.salarycontroller.data.SalaryRepository
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
@@ -16,18 +18,44 @@ class ReceiptStore(context: Context, private val repository: SalaryRepository) {
     private val directory: File = File(this.context.filesDir, "receipts")
 
     @Throws(Exception::class)
-    fun importReceipt(installmentId: String, source: Uri): Receipt {
+    fun importReceipt(installmentId: String, source: Uri): Receipt =
+        importReceipt(installmentId, null, source)
+
+    @Throws(Exception::class)
+    fun importDailyPaymentReceipt(paymentId: String, source: Uri): Receipt =
+        importReceipt(null, paymentId, source)
+
+    @Throws(Exception::class)
+    private fun importReceipt(installmentId: String?, dailyPaymentId: String?, source: Uri): Receipt {
         val resolver = context.contentResolver
         val mime = resolver.getType(source)
         if (mime == null || !isSupportedMime(mime)) throw IllegalArgumentException("Escolha uma imagem ou um PDF.")
         val displayName = queryDisplayName(resolver, source)
         val input = resolver.openInputStream(source)
             ?: throw IllegalArgumentException("O arquivo selecionado não está disponível.")
-        return input.use { importReceipt(installmentId, displayName, mime, it) }
+        return input.use { importForOwner(installmentId, dailyPaymentId, displayName, mime, it) }
     }
 
     @Throws(Exception::class)
-    fun importReceipt(installmentId: String, displayName: String, mime: String, source: InputStream): Receipt {
+    fun importReceipt(installmentId: String, displayName: String, mime: String, source: InputStream): Receipt =
+        importForOwner(installmentId, null, displayName, mime, source)
+
+    @Throws(Exception::class)
+    fun importDailyPaymentReceipt(
+        paymentId: String,
+        displayName: String,
+        mime: String,
+        source: InputStream
+    ): Receipt = importForOwner(null, paymentId, displayName, mime, source)
+
+    @Throws(Exception::class)
+    private fun importForOwner(
+        installmentId: String?,
+        dailyPaymentId: String?,
+        displayName: String,
+        mime: String,
+        source: InputStream
+    ): Receipt {
         if (!isSupportedMime(mime)) throw IllegalArgumentException("Escolha uma imagem ou um PDF.")
         val extension = extensionFor(mime)
         val relative = UUID.randomUUID().toString() + extension
@@ -36,6 +64,7 @@ class ReceiptStore(context: Context, private val repository: SalaryRepository) {
         }
         val destination = File(directory, relative)
         var copied = 0L
+        val digest = MessageDigest.getInstance("SHA-256")
         try {
             source.use { input ->
                 FileOutputStream(destination).use { output ->
@@ -52,6 +81,7 @@ class ReceiptStore(context: Context, private val repository: SalaryRepository) {
                             System.arraycopy(buffer, 0, signature, signatureLength, take)
                             signatureLength += take
                         }
+                        digest.update(buffer, 0, read)
                         output.write(buffer, 0, read)
                     }
                     output.fd.sync()
@@ -64,18 +94,32 @@ class ReceiptStore(context: Context, private val repository: SalaryRepository) {
             if (destination.exists()) destination.delete()
             throw e
         }
+        val hash = digest.digest().joinToString("") { "%02x".format(it) }
         val id = try {
-            repository.insertReceipt(installmentId, displayName, mime, relative, copied)
+            if (installmentId != null) {
+                repository.insertReceipt(installmentId, displayName, mime, relative, copied, hash)
+            } else {
+                repository.insertDailyPaymentReceipt(
+                    dailyPaymentId ?: throw IllegalArgumentException("Pagamento inválido."),
+                    displayName, mime, relative, copied, hash
+                )
+            }
         } catch (e: Exception) {
             destination.delete()
             throw e
         }
-        return Receipt(id, installmentId, displayName, mime, relative, copied)
+        return Receipt(id, installmentId, dailyPaymentId, displayName, mime, relative, copied, hash, "LOCAL")
     }
 
     fun list(installmentId: String): List<Receipt> {
         val result = ArrayList<Receipt>()
         for (r in repository.listReceipts(installmentId)) result.add(fromRecord(r))
+        return result
+    }
+
+    fun listForDailyPayment(paymentId: String): List<Receipt> {
+        val result = ArrayList<Receipt>()
+        for (r in repository.listDailyPaymentReceipts(paymentId)) result.add(fromRecord(r))
         return result
     }
 
@@ -98,18 +142,44 @@ class ReceiptStore(context: Context, private val repository: SalaryRepository) {
 
     class Receipt internal constructor(
         @JvmField val id: String,
-        @JvmField val installmentId: String,
+        @JvmField val installmentId: String?,
+        @JvmField val dailyPaymentId: String?,
         @JvmField val displayName: String,
         @JvmField val mimeType: String,
         @JvmField val relativePath: String,
-        @JvmField val sizeBytes: Long
+        @JvmField val sizeBytes: Long,
+        @JvmField val contentSha256: String = "",
+        @JvmField val blobState: String = "LOCAL"
     )
 
     companion object {
         private const val MAX_BYTES = 15L * 1024L * 1024L
 
+        @JvmStatic
+        fun sha256Hex(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileInputStream(file).use { input ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        @JvmStatic
+        fun sha256Hex(bytes: ByteArray): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            return digest.digest(bytes).joinToString("") { "%02x".format(it) }
+        }
+
         private fun fromRecord(r: SalaryRepository.ReceiptRecord): Receipt =
-            Receipt(r.id, r.installmentId, r.displayName, r.mimeType, r.relativePath, r.sizeBytes)
+            Receipt(
+                r.id, r.installmentId, r.dailyPaymentId, r.displayName, r.mimeType,
+                r.relativePath, r.sizeBytes, r.contentSha256, r.blobState
+            )
 
         @JvmStatic
         fun isSupportedMime(mime: String?): Boolean {

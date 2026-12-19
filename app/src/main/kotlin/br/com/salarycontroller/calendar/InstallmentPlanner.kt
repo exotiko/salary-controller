@@ -12,19 +12,22 @@ class InstallmentPlanner(private val calendar: CalendarEngine) {
         month: Int,
         firstExpectedCents: Long,
         secondExpectedCents: Long,
-        transportDailyCents: Long
+        transportDailyCents: Long,
+        employeeId: String
     ): List<PlannedInstallment> {
         if (firstExpectedCents < 0 || secondExpectedCents < 0 || transportDailyCents < 0) {
             throw IllegalArgumentException("Amounts cannot be negative.")
         }
+        if (employeeId.isBlank()) throw IllegalArgumentException("Invalid employee id.")
         val plans = ArrayList<PlannedInstallment>(2)
-        addPlan(plans, year, month, 1, firstExpectedCents, transportDailyCents)
-        addPlan(plans, year, month, 2, secondExpectedCents, transportDailyCents)
+        addPlan(plans, employeeId, year, month, 1, firstExpectedCents, transportDailyCents)
+        addPlan(plans, employeeId, year, month, 2, secondExpectedCents, transportDailyCents)
         return plans
     }
 
     private fun addPlan(
         plans: MutableList<PlannedInstallment>,
+        employeeId: String,
         year: Int,
         month: Int,
         sequence: Int,
@@ -35,10 +38,10 @@ class InstallmentPlanner(private val calendar: CalendarEngine) {
         val due = calendar.dueDate(year, month, sequence)
         val periodStart = paymentPeriodStart(year, month, sequence)
         val periodBusinessDays = paymentPeriodBusinessDates(year, month, sequence).size
-        val id = String.format(Locale.ROOT, "profile-1-%04d-%02d-%d", year, month, sequence)
+        val id = String.format(Locale.ROOT, "profile-%s-%04d-%02d-%d", employeeId, year, month, sequence)
         plans.add(
             PlannedInstallment(
-                id, year, month, sequence, nominal, due, expectedCents,
+                id, employeeId, year, month, sequence, nominal, due, expectedCents,
                 CALENDAR_VERSION, "manaus-2027", periodStart, periodBusinessDays, transportDailyCents
             )
         )
@@ -66,6 +69,7 @@ class InstallmentPlanner(private val calendar: CalendarEngine) {
 
     class PlannedInstallment internal constructor(
         @JvmField val id: String,
+        @JvmField val employeeId: String,
         @JvmField val year: Int,
         @JvmField val month: Int,
         @JvmField val sequence: Int,

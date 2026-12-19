@@ -38,7 +38,7 @@ class ReceiptStoreTest {
             String(input.readAllBytes(), Charsets.UTF_8)
         }
         installment = InstallmentPlanner(CalendarEngine.fromJson(json))
-            .planMonth(2027, 4, 10000L, 20000L, 0L)[0]
+            .planMonth(2027, 4, 10000L, 20000L, 0L, repository.getActiveEmployeeId())[0]
         repository.syncPlannedInstallments(listOf(installment))
         store = ReceiptStore(context, repository)
     }
@@ -136,5 +136,23 @@ class ReceiptStoreTest {
             )
         }
         assertTrue(store.list(installment.id).isEmpty())
+    }
+
+    @Test
+    fun importsAndRemovesDailyPaymentReceipts() {
+        val dayId = repository.addDailyWorkDay(
+            "2027-01-05", br.com.salarycontroller.data.DailyWorkDay.WORKED, 12000L, 1000L
+        )
+        val payment = repository.recordDailyPayment(listOf(dayId), 13000L, "2027-01-05")
+        val pdf = "%PDF-1.7\ndaily receipt".toByteArray(Charsets.US_ASCII)
+        val receipt = store.importDailyPaymentReceipt(
+            payment.id, "daily.pdf", "application/pdf", ByteArrayInputStream(pdf)
+        )
+        assertEquals(payment.id, receipt.dailyPaymentId)
+        assertEquals(1, store.listForDailyPayment(payment.id).size)
+        assertNotNull(store.fileForId(receipt.id))
+        store.remove(receipt)
+        assertTrue(store.listForDailyPayment(payment.id).isEmpty())
+        assertEquals(null, store.fileForId(receipt.id))
     }
 }

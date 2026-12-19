@@ -5,7 +5,6 @@ import br.com.salarycontroller.data.SalaryDbHelper
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
@@ -31,13 +30,15 @@ class UpdateSettingsTest {
     }
 
     @Test
-    fun savesNormalizedAddressAndReloadsWithoutTouchingSalaryDatabase() {
+    fun defaultsToConfiguredLanAddressAndSavesOverridesWithoutTouchingSalaryDatabase() {
         val settings = UpdateSettings(context)
-        assertNull(settings.getServerUrl())
+        assertEquals("http://192.168.15.3:8080", settings.getServerUrl())
         val normalized = settings.saveServerUrl("192.168.0.10:8080")
         assertEquals("http://192.168.0.10:8080", normalized)
         assertEquals(normalized, UpdateSettings(context).getServerUrl())
         assertFalse(context.getDatabasePath(SalaryDbHelper.DATABASE_NAME).exists())
+        settings.clearServerUrl()
+        assertEquals("http://192.168.15.3:8080", UpdateSettings(context).getServerUrl())
     }
 
     @Test

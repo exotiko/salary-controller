@@ -7,7 +7,8 @@ class UpdateSettings(context: Context) {
     private val preferences = context.applicationContext
         .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    fun getServerUrl(): String? = preferences.getString(KEY_SERVER_URL, null)
+    fun getServerUrl(): String =
+        preferences.getString(KEY_SERVER_URL, null) ?: DEFAULT_SERVER_URL
 
     fun saveServerUrl(raw: String): String {
         val normalized = ServerAddress.normalizeAndValidate(raw)
@@ -22,5 +23,6 @@ class UpdateSettings(context: Context) {
     companion object {
         const val PREFERENCES_NAME = "app_updates"
         const val KEY_SERVER_URL = "server_url"
+        const val DEFAULT_SERVER_URL = "http://192.168.15.3:8080"
     }
 }

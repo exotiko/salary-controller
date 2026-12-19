@@ -16,5 +16,6 @@ class Installment(
     @JvmField val transportWeekStart: String?,
     @JvmField val transportWeekBusinessDays: Int,
     @JvmField val transportDailyCents: Long,
-    @JvmField val absenceCount: Int
+    @JvmField val absenceCount: Int,
+    @JvmField val employeeId: String = ""
 )
