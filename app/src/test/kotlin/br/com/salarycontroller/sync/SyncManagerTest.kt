@@ -5,6 +5,8 @@ import br.com.salarycontroller.calendar.CalendarEngine
 import br.com.salarycontroller.calendar.InstallmentPlanner
 import br.com.salarycontroller.data.SalaryDbHelper
 import br.com.salarycontroller.data.SalaryRepository
+import br.com.salarycontroller.discovery.DiscoveredServer
+import br.com.salarycontroller.discovery.ServerDiscovery
 import br.com.salarycontroller.receipts.ReceiptStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,6 +33,7 @@ class SyncManagerTest {
     private lateinit var settings: SyncSettings
     private lateinit var planner: InstallmentPlanner
     private lateinit var fake: FakeSyncApi
+    private lateinit var discovery: FakeDiscovery
     private lateinit var manager: SyncManager
 
     @Before
@@ -42,9 +45,9 @@ class SyncManagerTest {
         File(context.filesDir, "receipts").listFiles()?.forEach { it.delete() }
         repository = SalaryRepository(context)
         settings = SyncSettings(context)
-        settings.saveServerUrl("http://192.168.0.10:8080")
         fake = FakeSyncApi()
-        manager = SyncManager(context, repository, settings) { fake }
+        discovery = FakeDiscovery()
+        manager = SyncManager(context, repository, settings, discovery) { fake }
         val json = javaClass.classLoader.getResourceAsStream("manaus_2027.json")!!.use { input ->
             String(input.readAllBytes(), Charsets.UTF_8)
         }
@@ -78,7 +81,7 @@ class SyncManagerTest {
         store.importReceipt(plan.id, "ref.pdf", "application/pdf", ByteArrayInputStream(pdf))
         assertFalse(repository.listPendingOps().isEmpty())
 
-        fake.pairResponse = PairingResponse("tok-1", "dev-1", false)
+        fake.pairResponse = PairingResponse("tok-1", "dev-1", false, "server-1")
         fake.bootstrapHandler = { token, snapshot ->
             assertEquals("tok-1", token)
             fake.bootstrapSnapshot = snapshot
@@ -93,6 +96,8 @@ class SyncManagerTest {
         assertTrue(settings.isPaired())
         assertEquals("tok-1", settings.getToken())
         assertEquals("dev-1", settings.getDeviceId())
+        assertEquals("server-1", settings.getPinnedServerId())
+        assertEquals("http://192.168.0.10:8080", settings.getCachedServerUrl())
 
         manager.bootstrapAsReference()
         assertTrue(fake.bootstrapCalled)
@@ -113,7 +118,7 @@ class SyncManagerTest {
             .importReceipt(localPlan.id, "old.pdf", "application/pdf", ByteArrayInputStream("%PDF-1.7\nold".toByteArray()))
         val oldFile = File(context.filesDir, "receipts/${oldReceipt.relativePath}")
         assertTrue(oldFile.isFile)
-        settings.savePairing("tok", "dev", "Celular B")
+        settings.savePairing("tok", "dev", "Celular B", "server-1")
 
         val remoteId = "11111111-1111-1111-1111-111111111111"
         val remoteInstallmentId = "profile-$remoteId-2027-04-1"
@@ -187,7 +192,7 @@ class SyncManagerTest {
         repository.resetSyncQueueAfterBootstrap()
         repository.markReceived(plan.id, 9500L, "2027-10-15")
         val opId = repository.listPushableOps().single().opId
-        settings.savePairing("tok", "dev", "Celular A")
+        settings.savePairing("tok", "dev", "Celular A", "server-1")
 
         val applied = HashMap<String, JSONObject>()
         val pushCalls = ArrayList<List<String>>()
@@ -248,7 +253,7 @@ class SyncManagerTest {
         repository.resetSyncQueueAfterBootstrap()
         repository.markReceived(plan.id, 9500L, "2027-11-15")
         repository.saveProfile("Ana Maria", 10000L, 20000L, 1000L, 9, 0)
-        settings.savePairing("tok", "dev", "Celular A")
+        settings.savePairing("tok", "dev", "Celular A", "server-1")
 
         var conflictReturned = false
         var installmentAccepted = false
@@ -313,7 +318,7 @@ class SyncManagerTest {
 
     @Test
     fun manualSyncAttemptsServerEvenWithoutTrustedWifiConfiguration() {
-        settings.savePairing("tok", "dev", "Celular A")
+        settings.savePairing("tok", "dev", "Celular A", "server-1")
         assertTrue(settings.getTrustedWifis().isEmpty())
         var pulls = 0
         fake.pullHandler = { _, _ ->
@@ -327,8 +332,168 @@ class SyncManagerTest {
         assertNotNull(settings.getLastSyncAt())
     }
 
+    @Test
+    fun pairingTriesDiscoveredServersAndPinsOnlyTheAcceptingServer() {
+        val serverA = DiscoveredServer("http://192.168.0.20:8080", "server-a")
+        val serverB = DiscoveredServer("http://192.168.0.30:8080", "server-b")
+        discovery.servers = listOf(serverA, serverB)
+        val fakeA = FakeSyncApi()
+        fakeA.pairHandler = { _, _ -> throw SyncHttpException(401, "Código inválido") }
+        val fakeB = FakeSyncApi()
+        fakeB.pairResponse = PairingResponse("token-b", "device-b", true, "server-b")
+        val tried = ArrayList<String>()
+        val multiManager = SyncManager(context, repository, settings, discovery) { baseUrl ->
+            tried.add(baseUrl)
+            if (baseUrl == serverA.baseUrl) fakeA else fakeB
+        }
+        val response = multiManager.pair("123456", "Celular Novo")
+        assertEquals("token-b", response.token)
+        assertEquals(listOf(serverA.baseUrl, serverB.baseUrl), tried)
+        assertEquals("server-b", settings.getPinnedServerId())
+        assertEquals(serverB.baseUrl, settings.getCachedServerUrl())
+        assertTrue(settings.isPaired())
+    }
+
+    @Test
+    fun pairingRejectsServerIdentityMismatchWithoutStoringToken() {
+        fake.pairResponse = PairingResponse("tok", "dev", false, "other-server")
+        assertThrows(IOException::class.java) { manager.pair("123456", "Celular") }
+        assertFalse(settings.isPaired())
+        assertNull(settings.getToken())
+        assertNull(settings.getPinnedServerId())
+        assertNull(settings.getCachedServerUrl())
+    }
+
+    @Test
+    fun pinnedSyncIgnoresDifferentDiscoveredServerToProtectTokenAndData() {
+        settings.savePairing("tok", "dev", "Celular A", "server-a")
+        discovery.servers = listOf(DiscoveredServer("http://192.168.0.30:8080", "server-b"))
+        var pulls = 0
+        var pushes = 0
+        fake.pullHandler = { _, _ ->
+            pulls++
+            JSONObject().put("initialized", true).put("latestRevision", 1)
+        }
+        fake.pushHandler = { _, _ ->
+            pushes++
+            JSONObject().put("results", JSONArray())
+        }
+        val error = assertThrows(IOException::class.java) { manager.syncNow() }
+        assertTrue(error.message!!.contains("Servidor pareado não encontrado"))
+        assertEquals(0, pulls)
+        assertEquals(0, pushes)
+        assertTrue(settings.getLastSyncError()!!.contains("Servidor pareado não encontrado"))
+    }
+
+    @Test
+    fun legacyPairingBindsServerIdAfterFirstAuthenticatedSync() {
+        settings.savePairing("tok", "dev", "Celular A")
+        assertNull(settings.getPinnedServerId())
+        discovery.servers = listOf(DiscoveredServer("http://192.168.0.30:8080", "server-b"))
+        var pulls = 0
+        fake.pullHandler = { _, _ ->
+            pulls++
+            JSONObject().put("initialized", true).put("latestRevision", 3)
+        }
+        val summary = manager.syncNow()
+        assertEquals(0, summary.conflicts)
+        assertEquals("server-b", settings.getPinnedServerId())
+        assertEquals("http://192.168.0.30:8080", settings.getCachedServerUrl())
+        assertEquals(2, pulls)
+    }
+
+    @Test
+    fun nonWifiSyncAndPairingMakeNoNetworkRequests() {
+        settings.savePairing("tok", "dev", "Celular A", "server-1")
+        discovery.onWifi = false
+        var pulls = 0
+        fake.pullHandler = { _, _ ->
+            pulls++
+            JSONObject().put("initialized", true).put("latestRevision", 1)
+        }
+        val syncError = assertThrows(IOException::class.java) { manager.syncNow() }
+        assertTrue(syncError.message!!.contains("Wi-Fi"))
+        val pairError = assertThrows(IOException::class.java) { manager.pair("123456", "Celular") }
+        assertTrue(pairError.message!!.contains("Wi-Fi"))
+        assertEquals(0, pulls)
+        assertEquals(0, fake.pairCalls)
+        assertEquals(0, discovery.findAllCalls)
+    }
+
+    @Test
+    fun forgetServerClearsPairingButKeepsLocalDataAndTrustedWifi() {
+        repository.saveProfile("Ana", 10000L, 20000L, 1000L, 9, 0)
+        settings.addTrustedWifi("Casa", "AA:BB:CC:DD:EE:01")
+        settings.savePairing("tok", "dev", "Celular A", "server-1")
+        settings.saveCachedServerUrl("http://192.168.0.10:8080")
+        manager.forgetServer()
+        assertFalse(settings.isPaired())
+        assertNull(settings.getToken())
+        assertNull(settings.getDeviceId())
+        assertNull(settings.getPinnedServerId())
+        assertNull(settings.getCachedServerUrl())
+        assertEquals(1, settings.getTrustedWifis().size)
+        assertEquals("Ana", repository.getProfile().personName)
+    }
+
+    @Test
+    fun pairingCodeRequestUsesPinnedServerAndRequiresPairedPhone() {
+        assertThrows(IllegalStateException::class.java) { manager.requestPairingCode() }
+        settings.savePairing("tok", "dev", "Celular A", "server-1")
+        fake.pairingCodeResponse = PairingCodeResponse("777777", 600)
+        val code = manager.requestPairingCode()
+        assertEquals("777777", code.code)
+        assertEquals(600, code.expiresInSeconds)
+        assertEquals("tok", fake.pairingCodeToken)
+        assertEquals(1, fake.pairingCodeCalls)
+
+        fake.pairingCodeHandler = { throw SyncHttpException(401, "unauthorized") }
+        val revoked = assertThrows(SyncHttpException::class.java) { manager.requestPairingCode() }
+        assertEquals(401, revoked.statusCode)
+
+        discovery.onWifi = false
+        assertThrows(IOException::class.java) { manager.requestPairingCode() }
+    }
+
+    private class FakeDiscovery(
+        var servers: List<DiscoveredServer> = listOf(
+            DiscoveredServer("http://192.168.0.10:8080", "server-1")
+        ),
+        var onWifi: Boolean = true
+    ) : ServerDiscovery {
+        var findAllCalls = 0
+        var findPinnedCalls = 0
+
+        override fun isOnWifi(): Boolean = onWifi
+
+        override fun findAll(): List<DiscoveredServer> {
+            findAllCalls++
+            return if (onWifi) servers else emptyList()
+        }
+
+        override fun validateCached(cachedUrl: String?, expectedServerId: String): DiscoveredServer? {
+            if (!onWifi) return null
+            return servers.firstOrNull {
+                it.serverId == expectedServerId && it.baseUrl == cachedUrl?.trimEnd('/')
+            }
+        }
+
+        override fun findPinned(pinnedServerId: String, cachedUrl: String?): DiscoveredServer? {
+            findPinnedCalls++
+            if (!onWifi) return null
+            validateCached(cachedUrl, pinnedServerId)?.let { return it }
+            return findAll().firstOrNull { it.serverId == pinnedServerId }
+        }
+    }
+
     private class FakeSyncApi : SyncApi {
-        var pairResponse = PairingResponse("token", "device", false)
+        var pairResponse = PairingResponse("token", "device", false, "server-1")
+        var pairHandler: ((String, String) -> PairingResponse)? = null
+        var pairCalls = 0
+        var pairingCodeResponse = PairingCodeResponse("654321", 600)
+        var pairingCodeHandler: ((String) -> PairingCodeResponse)? = null
+        var pairingCodeToken: String? = null
+        var pairingCodeCalls = 0
         var bootstrapHandler: (String, JSONObject) -> JSONObject = { _, _ ->
             JSONObject().put("initialized", true).put("latestRevision", 1)
         }
@@ -342,7 +507,16 @@ class SyncManagerTest {
         val uploadedReceipts = HashMap<String, ByteArray>()
         val downloadedHashes = ArrayList<String>()
 
-        override fun pair(code: String, deviceLabel: String): PairingResponse = pairResponse
+        override fun pair(code: String, deviceLabel: String): PairingResponse {
+            pairCalls++
+            return pairHandler?.invoke(code, deviceLabel) ?: pairResponse
+        }
+
+        override fun requestPairingCode(token: String): PairingCodeResponse {
+            pairingCodeCalls++
+            pairingCodeToken = token
+            return pairingCodeHandler?.invoke(token) ?: pairingCodeResponse
+        }
 
         override fun bootstrap(token: String, snapshot: JSONObject): JSONObject {
             bootstrapCalled = true

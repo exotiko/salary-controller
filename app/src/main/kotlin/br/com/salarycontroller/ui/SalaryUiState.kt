@@ -7,7 +7,6 @@ import br.com.salarycontroller.receipts.ReceiptStore
 import java.time.YearMonth
 
 data class UpdateUiState(
-    val serverUrlInput: String = "",
     val statusText: String = "",
     val busy: Boolean = false,
     val installVisible: Boolean = false
@@ -29,9 +28,9 @@ data class SyncConflictItem(
 )
 
 data class SyncUiState(
-    val serverUrlInput: String = "",
     val pairingCodeInput: String = "",
     val paired: Boolean = false,
+    val pairedServerId: String? = null,
     val trustedWifiSummary: String = "",
     val statusText: String = "",
     val busy: Boolean = false,
@@ -42,7 +41,10 @@ data class SyncUiState(
     val locationEnabled: Boolean = true,
     val pendingPairingMode: String? = null,
     val pairPromptVisible: Boolean = false,
-    val conflicts: List<SyncConflictItem> = emptyList()
+    val conflicts: List<SyncConflictItem> = emptyList(),
+    val sharedPairingCode: String? = null,
+    val sharedPairingCodeExpiresAtMillis: Long? = null,
+    val sharedPairingCodeValidMinutes: Int? = null
 )
 
 data class SalaryUiState(

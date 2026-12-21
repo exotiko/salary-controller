@@ -6,6 +6,9 @@ import br.com.salarycontroller.calendar.CalendarEngine
 import br.com.salarycontroller.calendar.InstallmentPlanner
 import br.com.salarycontroller.data.SalaryDbHelper
 import br.com.salarycontroller.data.SalaryRepository
+import br.com.salarycontroller.discovery.DiscoveredServer
+import br.com.salarycontroller.discovery.HttpDiscoveryProbe
+import br.com.salarycontroller.discovery.ServerDiscovery
 import br.com.salarycontroller.receipts.ReceiptStore
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -195,7 +198,37 @@ class LocalServerIntegrationTest {
         file.delete()
     }
 
-    private fun savePhoneState(dbBackup: File, receiptsBackup: File, settings: SyncSettings): SyncState {
+    private fun discoverRealServer(port: Int): DiscoveredServer {
+        val discovered = HttpDiscoveryProbe().probe("http://127.0.0.1:$port")
+        assertNotNull("Server did not answer /discover", discovered)
+        return discovered!!
+    }
+
+    private class FixedServerDiscovery : ServerDiscovery {
+        @Volatile
+        var servers: List<DiscoveredServer> = emptyList()
+
+        override fun isOnWifi(): Boolean = true
+
+        override fun findAll(): List<DiscoveredServer> = servers
+
+        override fun validateCached(cachedUrl: String?, expectedServerId: String): DiscoveredServer? =
+            servers.firstOrNull {
+                it.serverId == expectedServerId && it.baseUrl == cachedUrl?.trimEnd('/')
+            }
+
+        override fun findPinned(pinnedServerId: String, cachedUrl: String?): DiscoveredServer? {
+            validateCached(cachedUrl, pinnedServerId)?.let { return it }
+            return servers.firstOrNull { it.serverId == pinnedServerId }
+        }
+    }
+
+    private fun savePhoneState(
+        discovery: FixedServerDiscovery,
+        dbBackup: File,
+        receiptsBackup: File,
+        settings: SyncSettings
+    ): SyncState {
         val dbFile = context.getDatabasePath(SalaryDbHelper.DATABASE_NAME)
         listOf(dbFile, File(dbFile.path + "-wal"), File(dbFile.path + "-shm")).forEach { source ->
             val target = File(dbBackup.path + (if (source.name.endsWith("-wal")) "-wal" else if (source.name.endsWith("-shm")) "-shm" else ""))
@@ -204,14 +237,21 @@ class LocalServerIntegrationTest {
         deleteDir(receiptsBackup)
         copyDir(File(context.filesDir, "receipts"), receiptsBackup)
         return SyncState(
-            serverUrl = settings.getServerUrl(),
+            serverId = settings.getPinnedServerId(),
             token = settings.getToken()!!,
             deviceId = settings.getDeviceId()!!,
-            deviceLabel = settings.getDeviceLabel()
+            deviceLabel = settings.getDeviceLabel(),
+            cachedUrl = discovery.servers.firstOrNull()?.baseUrl
         )
     }
 
-    private fun restorePhoneState(dbBackup: File, receiptsBackup: File, settings: SyncSettings, state: SyncState) {
+    private fun restorePhoneState(
+        discovery: FixedServerDiscovery,
+        dbBackup: File,
+        receiptsBackup: File,
+        settings: SyncSettings,
+        state: SyncState
+    ) {
         val dbFile = context.getDatabasePath(SalaryDbHelper.DATABASE_NAME)
         listOf("", "-wal", "-shm").forEach { suffix ->
             val target = File(dbFile.path + suffix)
@@ -224,15 +264,17 @@ class LocalServerIntegrationTest {
         deleteDir(File(context.filesDir, "receipts"))
         copyDir(receiptsBackup, File(context.filesDir, "receipts"))
         settings.clearAll()
-        settings.saveServerUrl(state.serverUrl)
-        settings.savePairing(state.token, state.deviceId, state.deviceLabel)
+        settings.savePairing(state.token, state.deviceId, state.deviceLabel, state.serverId)
+        settings.saveCachedServerUrl(state.cachedUrl)
+        assertTrue(discovery.servers.any { it.serverId == state.serverId })
     }
 
     private data class SyncState(
-        val serverUrl: String,
+        val serverId: String?,
         val token: String,
         val deviceId: String,
-        val deviceLabel: String
+        val deviceLabel: String,
+        val cachedUrl: String?
     )
 
     @Test
@@ -243,10 +285,12 @@ class LocalServerIntegrationTest {
         val apkFile = File(tempRoot, "app.apk").apply { writeBytes("fake apk".toByteArray()) }
         val dbBackup = File(tempRoot, "phone-a.db")
         val receiptsBackup = File(tempRoot, "phone-a-receipts")
+        val discovery = FixedServerDiscovery()
 
         val server1 = startServer(dataDir, apkFile)
+        val discovered1 = discoverRealServer(server1.port)
+        discovery.servers = listOf(discovered1)
         val settings = SyncSettings(context)
-        settings.saveServerUrl("http://127.0.0.1:${server1.port}")
         var repository = SalaryRepository(context)
         val employeeId = repository.getActiveEmployeeId()
         repository.saveProfile("Ana", 10000L, 20000L, 1000L, 9, 0)
@@ -263,28 +307,46 @@ class LocalServerIntegrationTest {
         val pdf = "%PDF-1.7\nintegration receipt".toByteArray()
         val receiptStore = ReceiptStore(context, repository)
         val receipt = receiptStore.importReceipt(plan[0].id, "integration.pdf", "application/pdf", ByteArrayInputStream(pdf))
-        var manager = SyncManager(context, repository, settings)
+        var manager = SyncManager(context, repository, settings, discovery)
         val pairingA = manager.pair(server1.pairingCode, "Phone A")
         assertFalse(pairingA.initialized)
+        assertEquals(discovered1.serverId, settings.getPinnedServerId())
+        assertEquals(discovered1.baseUrl, settings.getCachedServerUrl())
         manager.bootstrapAsReference()
         assertEquals(0, repository.countPendingOps())
         assertNotNull(repository.getSyncMeta("pull_cursor"))
-        val phoneAState = savePhoneState(dbBackup, receiptsBackup, settings)
+        val phoneAState = savePhoneState(discovery, dbBackup, receiptsBackup, settings)
         repository.close()
 
-        // Phone B: restart server (same canonical data, new one-time pairing code).
+        // Phone B joins the same canonical data after a server restart (same data dir => same server ID).
         stopServer(server1)
         val server2 = startServer(dataDir, apkFile)
+        val discovered2 = discoverRealServer(server2.port)
+        assertEquals(discovered1.serverId, discovered2.serverId)
+        discovery.servers = listOf(discovered2)
         context.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
         deleteDir(File(context.filesDir, "receipts"))
         settings.clearAll()
-        settings.saveServerUrl("http://127.0.0.1:${server2.port}")
+        restorePhoneState(discovery, dbBackup, receiptsBackup, settings, phoneAState)
+        repository = SalaryRepository(context)
+        manager = SyncManager(context, repository, settings, discovery)
+        val sharedCode = manager.requestPairingCode()
+        assertTrue(sharedCode.code.matches(Regex("\\d{6}")))
+        assertEquals(600, sharedCode.expiresInSeconds)
+        repository.close()
+
+        // Phone B pairs using the code shown by paired Phone A.
+        context.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
+        deleteDir(File(context.filesDir, "receipts"))
+        settings.clearAll()
         repository = SalaryRepository(context)
         val localEmployee = repository.getActiveEmployeeId()
         repository.saveProfile("Local", 1, 2, 3, 9, 0)
-        val pairingB = SyncManager(context, repository, settings).pair(server2.pairingCode, "Phone B")
+        val pairingB = SyncManager(context, repository, settings, discovery)
+            .pair(sharedCode.code, "Phone B")
         assertTrue(pairingB.initialized)
-        manager = SyncManager(context, repository, settings)
+        assertEquals(discovered2.serverId, settings.getPinnedServerId())
+        manager = SyncManager(context, repository, settings, discovery)
         manager.joinFromServer()
         assertEquals(1, repository.listEmployees().size)
         val joinedProfile = repository.getProfile()
@@ -307,11 +369,10 @@ class LocalServerIntegrationTest {
         val phoneBName = repository.getProfile().personName
         repository.close()
 
-        // Restore Phone A local data and sync: it must pull Phone B's changes.
-        restorePhoneState(dbBackup, receiptsBackup, settings, phoneAState)
-        settings.saveServerUrl("http://127.0.0.1:${server2.port}")
+        // Restore Phone A local data and sync: it must reconnect by pinned server ID and pull Phone B's changes.
+        restorePhoneState(discovery, dbBackup, receiptsBackup, settings, phoneAState)
         repository = SalaryRepository(context)
-        manager = SyncManager(context, repository, settings)
+        manager = SyncManager(context, repository, settings, discovery)
         assertEquals("Ana", repository.getProfile().personName)
         val summaryA = manager.syncNow()
         assertEquals(0, summaryA.conflicts)
@@ -322,7 +383,7 @@ class LocalServerIntegrationTest {
         assertEquals("2027-04-15", pulledInstallment.receivedDate)
         repository.close()
 
-        // Existing update endpoints remain available alongside sync endpoints.
+        // Existing update endpoints remain available alongside discovery and sync endpoints.
         val latest = URL("http://127.0.0.1:${server2.port}/latest.json").readText()
         assertEquals("1.0", org.json.JSONObject(latest).getString("versionName"))
         stopServer(server2)

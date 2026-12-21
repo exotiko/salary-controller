@@ -601,6 +601,10 @@ class SyncService:
             self._conn.execute(
                 "INSERT OR IGNORE INTO server_state(key, value) VALUES('latest_revision', '0')"
             )
+            self._conn.execute(
+                "INSERT OR IGNORE INTO server_state(key, value) VALUES('server_id', ?)",
+                (str(uuid.uuid4()),),
+            )
 
     def close(self) -> None:
         with self._lock:
@@ -629,6 +633,17 @@ class SyncService:
     # ------------------------------------------------------------------
     # Public state
     # ------------------------------------------------------------------
+    def _server_id_locked(self) -> str:
+        row = self._conn.execute(
+            "SELECT value FROM server_state WHERE key='server_id'"
+        ).fetchone()
+        return str(row[0]) if row else ""
+
+    @property
+    def server_id(self) -> str:
+        with self._lock:
+            return self._server_id_locked()
+
     def _initialized_locked(self) -> bool:
         row = self._conn.execute(
             "SELECT value FROM server_state WHERE key='initialized'"
@@ -729,6 +744,7 @@ class SyncService:
                 "token": raw_token,
                 "deviceId": device_id,
                 "initialized": initialized,
+                "serverId": self._server_id_locked(),
             }
 
     # Convenience alias matching the endpoint name.

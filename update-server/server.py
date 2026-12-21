@@ -33,6 +33,8 @@ MAX_PAIR_JSON_BYTES = 64 * 1024
 # Drain moderately oversized bodies before replying 413 so HTTP clients finish
 # writing and can read the error response instead of seeing a connection reset.
 MAX_DRAIN_OVERSIZED_BYTES = 32 * 1024 * 1024
+DISCOVERY_SERVICE = "salary-controller"
+DISCOVERY_PROTOCOL = 1
 
 
 class UpdateConfig:
@@ -92,6 +94,18 @@ def make_handler(config: UpdateConfig, sync_service: SyncService | None = None):
             if path == "/latest.json":
                 payload = json.dumps(config.manifest).encode("utf-8")
                 self._send_bytes(200, "application/json", payload)
+            elif path == "/discover":
+                if sync_service is None:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not found\n")
+                    return
+                self._send_json(
+                    200,
+                    {
+                        "service": DISCOVERY_SERVICE,
+                        "protocol": DISCOVERY_PROTOCOL,
+                        "serverId": sync_service.server_id,
+                    },
+                )
             elif path == "/" + config.apk_file:
                 self.send_response(200)
                 self.send_header("Content-Type", "application/vnd.android.package-archive")
@@ -242,6 +256,21 @@ def make_handler(config: UpdateConfig, sync_service: SyncService | None = None):
                     self._send_json_error(401, "invalid_pairing_code")
                     return
                 self._send_json(200, result)
+                return
+
+            if path == "/sync/pairing-code":
+                device = self._require_sync_auth()
+                if device is None:
+                    return
+                self._read_request_body(MAX_PAIR_JSON_BYTES)
+                code = sync_service.new_pairing_code()
+                ttl = int(sync_service.pairing_code_ttl_seconds)
+                minutes = max(1, (ttl + 59) // 60)
+                print(
+                    f"Sync pairing code: {code} (valid {minutes} minutes)",
+                    flush=True,
+                )
+                self._send_json(200, {"code": code, "expiresInSeconds": ttl})
                 return
 
             if path == "/sync/bootstrap":
@@ -451,6 +480,7 @@ def main(argv: list[str] | None = None) -> int:
     minutes = int(sync_service.pairing_code_ttl_seconds // 60)
     print(f"Serving {config.apk_file} ({config.size_bytes} bytes, sha256={config.sha256})", flush=True)
     print(f"Manifest URL: http://<LAN-IP>:{port}/latest.json", flush=True)
+    print(f"Server ID: {sync_service.server_id}", flush=True)
     print(f"Sync data dir: {sync_service.data_dir}", flush=True)
     print(
         f"Sync pairing code: {sync_service.pairing_code} (valid {minutes} minutes)",

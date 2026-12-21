@@ -21,7 +21,10 @@ import br.com.salarycontroller.data.DailyWorkDay
 import br.com.salarycontroller.data.SalaryDbHelper
 import br.com.salarycontroller.data.SalaryRepository
 import br.com.salarycontroller.data.WorkMode
-import br.com.salarycontroller.updates.UpdateSettings
+import br.com.salarycontroller.discovery.DiscoveredServer
+import br.com.salarycontroller.discovery.ServerDiscovery
+import br.com.salarycontroller.updates.UpdateManifest
+import br.com.salarycontroller.updates.UpdateOperations
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -63,13 +66,30 @@ class SalaryViewModelTest {
         app.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
     }
 
-    private fun createViewModel(handle: SavedStateHandle = SavedStateHandle()): SalaryViewModel {
+    private fun createViewModel(
+        handle: SavedStateHandle = SavedStateHandle(),
+        discovery: ServerDiscovery? = null,
+        updates: UpdateOperations? = null
+    ): SalaryViewModel {
         val store = ViewModelStore()
         stores.add(store)
         val factory = viewModelFactory {
-            initializer { SalaryViewModel(app, handle) }
+            initializer { SalaryViewModel(app, handle, discovery, updates) }
         }
         return ViewModelProvider(store, factory)[SalaryViewModel::class.java]
+    }
+
+    private fun awaitUpdateState(
+        viewModel: SalaryViewModel,
+        predicate: (UpdateUiState) -> Boolean
+    ): UpdateUiState {
+        val deadline = System.currentTimeMillis() + 5000
+        while (System.currentTimeMillis() < deadline) {
+            val state = viewModel.uiState.value.update
+            if (predicate(state)) return state
+            Thread.sleep(10)
+        }
+        throw AssertionError("Timed out waiting for update state: ${viewModel.uiState.value.update}")
     }
 
     private fun <T> readRepository(block: (SalaryRepository) -> T): T {
@@ -100,7 +120,7 @@ class SalaryViewModelTest {
         assertTrue(state.installments.isEmpty())
         assertTrue(state.dailyDays.isEmpty())
         assertEquals(initialCalendarMonth(), state.selectedMonth)
-        assertEquals("http://192.168.15.3:8080", state.update.serverUrlInput)
+        assertEquals(app.getString(R.string.update_status_initial), state.update.statusText)
         assertTrue(state.update.statusText.isNotEmpty())
         assertEquals(null, state.fatalError)
     }
@@ -506,25 +526,140 @@ class SalaryViewModelTest {
     }
 
     @Test
-    fun updateAddressSaveValidatesAndPersistsLocally() {
+    fun updateCheckDiscoversServerAndDownloadsUsingDiscoveredUrl() {
         saveMonthlyProfile()
-        val viewModel = createViewModel()
-        val initial = viewModel.uiState.value.update
-        assertEquals("http://192.168.15.3:8080", initial.serverUrlInput)
-        assertEquals(app.getString(R.string.update_status_initial), initial.statusText)
+        val discovery = FakeDiscovery()
+        val updates = FakeUpdateOperations()
+        val manifest = UpdateManifest(99L, "9.9.0", "app.apk", "a".repeat(64), 3L, "Notas")
+        updates.checkHandler = { _, callback -> callback(Result.success(manifest)) }
+        updates.downloadHandler = { _, _, _, _, callback ->
+            val file = java.io.File(app.cacheDir, "verified-update.apk").apply { writeText("apk") }
+            callback(Result.success(file))
+        }
+        val viewModel = createViewModel(discovery = discovery, updates = updates)
+        assertEquals(app.getString(R.string.update_status_initial), viewModel.uiState.value.update.statusText)
 
-        viewModel.updateServerUrlInputChanged("http://8.8.8.8:8080")
-        viewModel.saveUpdateAddress()
-        val invalidState = viewModel.uiState.value.update
-        assertFalse(invalidState.statusText == app.getString(R.string.update_address_saved))
-        assertTrue(invalidState.statusText.contains("rede local"))
-        assertEquals("http://192.168.15.3:8080", UpdateSettings(app).getServerUrl())
+        viewModel.checkForUpdate()
+        val checked = awaitUpdateState(viewModel) { !it.busy && it.installVisible }
+        assertEquals(
+            app.getString(R.string.update_version_available, "9.9.0", "\nNotas"),
+            checked.statusText
+        )
+        assertEquals(listOf("http://192.168.0.10:8080"), updates.checkedUrls)
+        assertEquals(1, discovery.findAllCalls)
 
-        viewModel.updateServerUrlInputChanged("192.168.0.10:9090")
-        viewModel.saveUpdateAddress()
-        val savedState = viewModel.uiState.value.update
-        assertEquals("http://192.168.0.10:9090", savedState.serverUrlInput)
-        assertEquals(app.getString(R.string.update_address_saved), savedState.statusText)
-        assertEquals("http://192.168.0.10:9090", UpdateSettings(app).getServerUrl())
+        viewModel.installUpdate()
+        assertEquals(listOf("http://192.168.0.10:8080"), updates.downloadedUrls)
+        assertEquals(99L, updates.downloadedManifest?.versionCode)
+        assertEquals(app.getString(R.string.update_downloaded), viewModel.uiState.value.update.statusText)
+    }
+
+    @Test
+    fun updateCheckReportsUpToDateFromDiscoveredServer() {
+        saveMonthlyProfile()
+        val discovery = FakeDiscovery()
+        val updates = FakeUpdateOperations()
+        updates.checkHandler = { _, callback ->
+            callback(Result.success(UpdateManifest(1L, "1.0", "app.apk", "b".repeat(64))))
+        }
+        val viewModel = createViewModel(discovery = discovery, updates = updates)
+        viewModel.checkForUpdate()
+        val state = awaitUpdateState(viewModel) { !it.busy }
+        assertEquals(
+            app.getString(R.string.update_up_to_date, br.com.salarycontroller.updates.AppVersion.versionName(app)),
+            state.statusText
+        )
+        assertFalse(state.installVisible)
+        assertEquals(listOf("http://192.168.0.10:8080"), updates.checkedUrls)
+    }
+
+    @Test
+    fun updateCheckReportsWhenNoServerIsFound() {
+        saveMonthlyProfile()
+        val discovery = FakeDiscovery(servers = emptyList())
+        val updates = FakeUpdateOperations()
+        val viewModel = createViewModel(discovery = discovery, updates = updates)
+        viewModel.checkForUpdate()
+        val state = awaitUpdateState(viewModel) { !it.busy }
+        assertEquals(app.getString(R.string.update_server_not_found), state.statusText)
+        assertFalse(state.installVisible)
+        assertEquals(1, discovery.findAllCalls)
+        assertTrue(updates.checkedUrls.isEmpty())
+    }
+
+    @Test
+    fun updateCheckWithoutWifiDoesNotSearchOrContactAnything() {
+        saveMonthlyProfile()
+        val discovery = FakeDiscovery(onWifi = false)
+        val updates = FakeUpdateOperations()
+        val viewModel = createViewModel(discovery = discovery, updates = updates)
+        viewModel.checkForUpdate()
+        val state = viewModel.uiState.value.update
+        assertEquals(app.getString(R.string.update_wifi_required), state.statusText)
+        assertFalse(state.busy)
+        assertEquals(0, discovery.findAllCalls)
+        assertTrue(updates.checkedUrls.isEmpty())
+    }
+
+    private class FakeDiscovery(
+        var onWifi: Boolean = true,
+        var servers: List<DiscoveredServer> = listOf(
+            DiscoveredServer("http://192.168.0.10:8080", "server-1")
+        )
+    ) : ServerDiscovery {
+        var findAllCalls = 0
+
+        override fun isOnWifi(): Boolean = onWifi
+
+        override fun findAll(): List<DiscoveredServer> {
+            findAllCalls++
+            return if (onWifi) servers else emptyList()
+        }
+
+        override fun validateCached(cachedUrl: String?, expectedServerId: String): DiscoveredServer? =
+            if (onWifi) servers.firstOrNull {
+                it.serverId == expectedServerId && it.baseUrl == cachedUrl?.trimEnd('/')
+            } else null
+
+        override fun findPinned(pinnedServerId: String, cachedUrl: String?): DiscoveredServer? {
+            if (!onWifi) return null
+            validateCached(cachedUrl, pinnedServerId)?.let { return it }
+            return findAll().firstOrNull { it.serverId == pinnedServerId }
+        }
+    }
+
+    private class FakeUpdateOperations : UpdateOperations {
+        var checkHandler: (String, (Result<UpdateManifest>) -> Unit) -> Unit = { _, callback ->
+            callback(Result.failure(IllegalStateException("not configured")))
+        }
+        var downloadHandler: (
+            String,
+            UpdateManifest,
+            Long,
+            (Long, Long?) -> Unit,
+            (Result<java.io.File>) -> Unit
+        ) -> Unit = { _, _, _, _, callback ->
+            callback(Result.failure(IllegalStateException("not configured")))
+        }
+        val checkedUrls = ArrayList<String>()
+        val downloadedUrls = ArrayList<String>()
+        var downloadedManifest: UpdateManifest? = null
+
+        override fun checkForUpdate(baseUrl: String, callback: (Result<UpdateManifest>) -> Unit) {
+            checkedUrls.add(baseUrl)
+            checkHandler(baseUrl, callback)
+        }
+
+        override fun downloadUpdate(
+            baseUrl: String,
+            manifest: UpdateManifest,
+            currentVersionCode: Long,
+            onProgress: (Long, Long?) -> Unit,
+            callback: (Result<java.io.File>) -> Unit
+        ) {
+            downloadedUrls.add(baseUrl)
+            downloadedManifest = manifest
+            downloadHandler(baseUrl, manifest, currentVersionCode, onProgress, callback)
+        }
     }
 }

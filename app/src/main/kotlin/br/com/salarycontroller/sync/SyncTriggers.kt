@@ -15,6 +15,7 @@ import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import br.com.salarycontroller.data.SalaryRepository
+import br.com.salarycontroller.discovery.LocalServerDiscovery
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
@@ -141,7 +142,8 @@ class SyncWorker(
         BackgroundSyncGate.run(wifi.checkCurrentNetwork(settings)) {
             val repository = SalaryRepository(context)
             try {
-                SyncManager(context, repository, settings).syncNow()
+                val discovery = LocalServerDiscovery(context)
+                SyncManager(context, repository, settings, discovery).syncNow()
             } catch (e: Exception) {
                 // Failure is stored in sync settings; wait for the next explicit or scheduled attempt.
             } finally {

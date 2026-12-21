@@ -241,6 +241,12 @@ class SyncServiceStorageTest(unittest.TestCase):
                 self.assertIn("revision", columns, table)
 
             state = dict(conn.execute("SELECT key, value FROM server_state").fetchall())
+            server_id = state.pop("server_id")
+            self.assertRegex(
+                server_id,
+                r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            )
+            self.assertEqual(server_id, service.server_id)
             self.assertEqual({"initialized": "0", "latest_revision": "0"}, state)
 
             self.assertEqual(
@@ -279,6 +285,23 @@ class SyncServiceStorageTest(unittest.TestCase):
         self.assertRegex(new_code, r"^\d{6}$")
         self.assertEqual(service.pairing_code, new_code)
         self.assertAlmostEqual(self.clock.now + 30, service.pairing_code_expires_at)
+
+    def test_server_id_is_stable_for_existing_data_and_distinct_for_new_data_dir(self):
+        service = self._service()
+        server_id = service.server_id
+        self.assertRegex(
+            server_id,
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        )
+        service.close()
+        self.services.remove(service)
+
+        reopened = self._service()
+        self.assertEqual(server_id, reopened.server_id)
+
+        other = SyncService(Path(self.temp_dir.name) / "other-data", clock=self.clock)
+        self.services.append(other)
+        self.assertNotEqual(server_id, other.server_id)
 
     def test_backup_created_on_reopen_and_create_backup(self):
         service = self._service()
@@ -506,6 +529,7 @@ class SyncHttpTest(unittest.TestCase):
         self.assertFalse(paired["initialized"])
         self.assertTrue(paired["token"])
         self.assertTrue(paired["deviceId"])
+        self.assertEqual(self.service.server_id, paired["serverId"])
         self.assertIsNone(self.service.pairing_code)
         status, data, _ = self.request(
             "POST", "/sync/pair", body={"code": code, "device_label": "Phone B"}
@@ -576,6 +600,78 @@ class SyncHttpTest(unittest.TestCase):
         # The non-revoked second device still authenticates (409 because empty).
         status, data, _ = self.request("GET", "/sync/pull?since=0", token=second["token"])
         self.assertEqual(409, status)
+
+    def test_discover_endpoint_exposes_identity_only(self):
+        status, data, headers = self.request("GET", "/discover")
+        self.assertEqual(200, status)
+        self.assertEqual("application/json", headers.get("Content-Type"))
+        self.assertEqual(
+            {
+                "service": "salary-controller",
+                "protocol": 1,
+                "serverId": self.service.server_id,
+            },
+            data,
+        )
+
+    def test_pairing_code_endpoint_requires_auth_rotates_code_and_pairs_new_phone(self):
+        for headers in ({}, {"Authorization": "Bearer bad-token"}):
+            status, data, _ = self.request(
+                "POST", "/sync/pairing-code", headers=headers
+            )
+            self.assertEqual(401, status)
+            self.assertEqual({"error": "unauthorized"}, data)
+
+        device = self.pair_new("Reference phone")
+        token = device["token"]
+        status, first, _ = self.request("POST", "/sync/pairing-code", token=token)
+        self.assertEqual(200, status, first)
+        self.assertRegex(first["code"], r"^\d{6}$")
+        self.assertEqual(600, first["expiresInSeconds"])
+        self.assertEqual(first["code"], self.service.pairing_code)
+
+        status, second, _ = self.request("POST", "/sync/pairing-code", token=token)
+        self.assertEqual(200, status, second)
+        self.assertEqual(second["code"], self.service.pairing_code)
+        if first["code"] != second["code"]:
+            status, data, _ = self.request(
+                "POST",
+                "/sync/pair",
+                body={"code": first["code"], "device_label": "Old code phone"},
+            )
+            self.assertEqual(401, status)
+            self.assertEqual("invalid_pairing_code", data["error"])
+
+        status, paired, _ = self.request(
+            "POST",
+            "/sync/pair",
+            body={"code": second["code"], "device_label": "Phone B"},
+        )
+        self.assertEqual(200, status, paired)
+        self.assertEqual(self.service.server_id, paired["serverId"])
+        status, data, _ = self.request(
+            "POST",
+            "/sync/pair",
+            body={"code": second["code"], "device_label": "Phone C"},
+        )
+        self.assertEqual(401, status)
+        self.assertEqual("invalid_pairing_code", data["error"])
+
+        status, third, _ = self.request("POST", "/sync/pairing-code", token=token)
+        self.assertEqual(200, status, third)
+        self.clock.advance(601)
+        status, data, _ = self.request(
+            "POST",
+            "/sync/pair",
+            body={"code": third["code"], "device_label": "Phone D"},
+        )
+        self.assertEqual(401, status)
+        self.assertEqual("invalid_pairing_code", data["error"])
+
+        self.assertTrue(self.service.revoke_device(device["deviceId"]))
+        status, data, _ = self.request("POST", "/sync/pairing-code", token=token)
+        self.assertEqual(401, status)
+        self.assertEqual({"error": "unauthorized"}, data)
 
     # -- bootstrap/pull --------------------------------------------------
     def test_bootstrap_success_receipt_consistency_join_pull_and_overwrite_rejection(self):

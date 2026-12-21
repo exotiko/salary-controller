@@ -16,7 +16,13 @@ import java.security.MessageDigest
 data class PairingResponse(
     @JvmField val token: String,
     @JvmField val deviceId: String,
-    @JvmField val initialized: Boolean
+    @JvmField val initialized: Boolean,
+    @JvmField val serverId: String = ""
+)
+
+data class PairingCodeResponse(
+    @JvmField val code: String,
+    @JvmField val expiresInSeconds: Int
 )
 
 class SyncHttpException(
@@ -27,6 +33,9 @@ class SyncHttpException(
 interface SyncApi {
     @Throws(IOException::class)
     fun pair(code: String, deviceLabel: String): PairingResponse
+
+    @Throws(IOException::class)
+    fun requestPairingCode(token: String): PairingCodeResponse
 
     @Throws(IOException::class)
     fun bootstrap(token: String, snapshot: JSONObject): JSONObject
@@ -55,7 +64,23 @@ class SyncClient(private val baseUrl: String) : SyncApi {
         return PairingResponse(
             response.getString("token"),
             response.getString("deviceId"),
-            response.optBoolean("initialized", false)
+            response.optBoolean("initialized", false),
+            response.optString("serverId", "").trim()
+        )
+    }
+
+    override fun requestPairingCode(token: String): PairingCodeResponse {
+        val response = JSONObject(
+            execute(
+                "POST",
+                "/sync/pairing-code",
+                ByteArray(0),
+                mapOf("Authorization" to "Bearer $token")
+            ).toString(Charsets.UTF_8)
+        )
+        return PairingCodeResponse(
+            response.getString("code"),
+            response.optInt("expiresInSeconds", 600)
         )
     }
 

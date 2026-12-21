@@ -21,12 +21,14 @@ import br.com.salarycontroller.sync.SyncManager
 import br.com.salarycontroller.sync.SyncSettings
 import br.com.salarycontroller.sync.SyncTriggerManager
 import br.com.salarycontroller.sync.TrustedWifiManager
+import br.com.salarycontroller.discovery.LocalServerDiscovery
+import br.com.salarycontroller.discovery.ServerDiscovery
 import br.com.salarycontroller.updates.AppVersion
 import br.com.salarycontroller.updates.UpdateInstallAction
 import br.com.salarycontroller.updates.UpdateInstaller
 import br.com.salarycontroller.updates.UpdateManager
 import br.com.salarycontroller.updates.UpdateManifest
-import br.com.salarycontroller.updates.UpdateSettings
+import br.com.salarycontroller.updates.UpdateOperations
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -40,18 +42,22 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.util.concurrent.atomic.AtomicBoolean
 
-class SalaryViewModel(
+class SalaryViewModel @JvmOverloads constructor(
     application: Application,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    discoveryOverride: ServerDiscovery? = null,
+    updateOperationsOverride: UpdateOperations? = null,
+    syncManagerOverride: SyncManager? = null
 ) : AndroidViewModel(application) {
     private val app: Application = application
     private val repository = SalaryRepository(app)
     private val receiptStore = ReceiptStore(app, repository)
-    private val updateSettings = UpdateSettings(app)
-    private val updateManager = UpdateManager(app)
+    private val serverDiscovery: ServerDiscovery = discoveryOverride ?: LocalServerDiscovery(app)
+    private val updateManager: UpdateOperations = updateOperationsOverride ?: UpdateManager(app)
     private val syncSettings = SyncSettings(app)
     private val trustedWifiManager = TrustedWifiManager(app)
-    private val syncManager = SyncManager(app, repository, syncSettings)
+    private val syncManager: SyncManager = syncManagerOverride
+        ?: SyncManager(app, repository, syncSettings, serverDiscovery)
     private var syncTriggerManager: SyncTriggerManager? = null
     private val syncBusy = AtomicBoolean(false)
 
@@ -95,7 +101,6 @@ class SalaryViewModel(
     // ----- State plumbing (task 2.4) -----
 
     private fun initialUpdateState(): UpdateUiState = UpdateUiState(
-        serverUrlInput = updateSettings.getServerUrl(),
         statusText = app.getString(R.string.update_status_initial),
         busy = false,
         installVisible = false
@@ -442,119 +447,115 @@ class SalaryViewModel(
     }
 
     private var availableUpdateManifest: UpdateManifest? = null
-
-    fun updateServerUrlInputChanged(value: String) {
-        _uiState.update { it.copy(update = it.update.copy(serverUrlInput = value)) }
-    }
-
-    fun saveUpdateAddress() {
-        val input = _uiState.value.update.serverUrlInput
-        try {
-            val normalized = updateSettings.saveServerUrl(input)
-            _uiState.update {
-                it.copy(
-                    update = it.update.copy(
-                        serverUrlInput = normalized,
-                        statusText = app.getString(R.string.update_address_saved)
-                    )
-                )
-            }
-        } catch (e: IllegalArgumentException) {
-            _uiState.update {
-                it.copy(
-                    update = it.update.copy(
-                        statusText = e.message ?: app.getString(R.string.update_address_invalid)
-                    )
-                )
-            }
-        }
-    }
+    private var availableUpdateBaseUrl: String? = null
 
     fun checkForUpdate() {
         if (_uiState.value.update.busy) return
-        val normalized = try {
-            updateSettings.saveServerUrl(_uiState.value.update.serverUrlInput)
-        } catch (e: IllegalArgumentException) {
+        availableUpdateManifest = null
+        availableUpdateBaseUrl = null
+        if (!serverDiscovery.isOnWifi()) {
             _uiState.update {
                 it.copy(
                     update = it.update.copy(
-                        statusText = e.message ?: app.getString(R.string.update_address_invalid)
+                        busy = false,
+                        installVisible = false,
+                        statusText = app.getString(R.string.update_wifi_required)
                     )
                 )
             }
             return
         }
-        availableUpdateManifest = null
         _uiState.update {
             it.copy(
                 update = it.update.copy(
-                    serverUrlInput = normalized,
-                    statusText = app.getString(R.string.update_checking),
                     busy = true,
-                    installVisible = false
+                    installVisible = false,
+                    statusText = app.getString(R.string.update_discovering)
                 )
             )
         }
-        updateManager.checkForUpdate(normalized) { result ->
-            if (closed) return@checkForUpdate
-            result.fold(
-                onSuccess = { manifest ->
-                    if (manifest.isNewerThan(AppVersion.versionCode(app))) {
-                        availableUpdateManifest = manifest
-                        val notes = manifest.notes?.let { "\n$it" } ?: ""
-                        _uiState.update {
-                            it.copy(
-                                update = it.update.copy(
-                                    busy = false,
-                                    installVisible = true,
-                                    statusText = app.getString(
-                                        R.string.update_version_available, manifest.versionName, notes
+        viewModelScope.launch(Dispatchers.IO) {
+            val server = runCatching { serverDiscovery.findFirst() }.getOrNull()
+            if (closed) return@launch
+            if (server == null) {
+                _uiState.update {
+                    it.copy(
+                        update = it.update.copy(
+                            busy = false,
+                            installVisible = false,
+                            statusText = app.getString(R.string.update_server_not_found)
+                        )
+                    )
+                }
+                return@launch
+            }
+            availableUpdateBaseUrl = server.baseUrl
+            _uiState.update {
+                it.copy(update = it.update.copy(statusText = app.getString(R.string.update_checking)))
+            }
+            updateManager.checkForUpdate(server.baseUrl) { result ->
+                if (closed) return@checkForUpdate
+                result.fold(
+                    onSuccess = { manifest ->
+                        if (manifest.isNewerThan(AppVersion.versionCode(app))) {
+                            availableUpdateManifest = manifest
+                            val notes = manifest.notes?.let { "\n$it" } ?: ""
+                            _uiState.update {
+                                it.copy(
+                                    update = it.update.copy(
+                                        busy = false,
+                                        installVisible = true,
+                                        statusText = app.getString(
+                                            R.string.update_version_available, manifest.versionName, notes
+                                        )
                                     )
                                 )
-                            )
+                            }
+                        } else {
+                            availableUpdateManifest = null
+                            availableUpdateBaseUrl = null
+                            _uiState.update {
+                                it.copy(
+                                    update = it.update.copy(
+                                        busy = false,
+                                        installVisible = false,
+                                        statusText = app.getString(
+                                            R.string.update_up_to_date, AppVersion.versionName(app)
+                                        )
+                                    )
+                                )
+                            }
                         }
-                    } else {
+                    },
+                    onFailure = { error ->
                         _uiState.update {
                             it.copy(
                                 update = it.update.copy(
                                     busy = false,
                                     installVisible = false,
                                     statusText = app.getString(
-                                        R.string.update_up_to_date, AppVersion.versionName(app)
+                                        R.string.update_check_failed,
+                                        error.message ?: app.getString(R.string.update_network_failure)
                                     )
                                 )
                             )
                         }
                     }
-                },
-                onFailure = { error ->
-                    _uiState.update {
-                        it.copy(
-                            update = it.update.copy(
-                                busy = false,
-                                installVisible = false,
-                                statusText = app.getString(
-                                    R.string.update_check_failed,
-                                    error.message ?: app.getString(R.string.update_network_failure)
-                                )
-                            )
-                        )
-                    }
-                }
-            )
+                )
+            }
         }
     }
 
     fun installUpdate() {
         if (_uiState.value.update.busy) return
         val manifest = availableUpdateManifest
-        if (manifest == null) {
+        val baseUrl = availableUpdateBaseUrl
+        if (manifest == null || baseUrl == null) {
             _uiState.update {
                 it.copy(update = it.update.copy(statusText = app.getString(R.string.update_no_manifest)))
             }
             return
         }
-        val baseUrl = updateSettings.getServerUrl()
         _uiState.update {
             it.copy(
                 update = it.update.copy(
@@ -653,8 +654,8 @@ class SalaryViewModel(
 
     private fun initialSyncUiState(): SyncUiState {
         val base = SyncUiState(
-            serverUrlInput = syncSettings.getServerUrl(),
             paired = syncSettings.isPaired(),
+            pairedServerId = syncSettings.getPinnedServerId(),
             trustedWifiSummary = syncSettings.trustedWifiSummary(),
             needsWifiPermission = trustedWifiManager.missingPermissions().isNotEmpty(),
             locationEnabled = trustedWifiManager.isLocationEnabled()
@@ -673,6 +674,7 @@ class SalaryViewModel(
         }
         return previous.copy(
             paired = paired,
+            pairedServerId = syncSettings.getPinnedServerId(),
             trustedWifiSummary = syncSettings.trustedWifiSummary(),
             pendingCount = pending,
             conflictCount = conflicts.size,
@@ -680,7 +682,10 @@ class SalaryViewModel(
             lastSyncAt = syncSettings.getLastSyncAt(),
             needsWifiPermission = trustedWifiManager.missingPermissions().isNotEmpty(),
             locationEnabled = trustedWifiManager.isLocationEnabled(),
-            statusText = status
+            statusText = status,
+            sharedPairingCode = if (paired) previous.sharedPairingCode else null,
+            sharedPairingCodeExpiresAtMillis = if (paired) previous.sharedPairingCodeExpiresAtMillis else null,
+            sharedPairingCodeValidMinutes = if (paired) previous.sharedPairingCodeValidMinutes else null
         )
     }
 
@@ -721,33 +726,6 @@ class SalaryViewModel(
         }.also { if (syncSettings.isPaired()) it.start() }
     }
 
-    fun syncServerUrlInputChanged(value: String) {
-        _uiState.update { it.copy(sync = it.sync.copy(serverUrlInput = value)) }
-    }
-
-    fun saveSyncAddress() {
-        val input = _uiState.value.sync.serverUrlInput
-        try {
-            val normalized = syncSettings.saveServerUrl(input)
-            _uiState.update {
-                it.copy(
-                    sync = it.sync.copy(
-                        serverUrlInput = normalized,
-                        statusText = app.getString(R.string.sync_address_saved)
-                    )
-                )
-            }
-        } catch (e: IllegalArgumentException) {
-            _uiState.update {
-                it.copy(
-                    sync = it.sync.copy(
-                        statusText = e.message ?: app.getString(R.string.sync_address_invalid)
-                    )
-                )
-            }
-        }
-    }
-
     fun syncPairingCodeInputChanged(value: String) {
         _uiState.update { it.copy(sync = it.sync.copy(pairingCodeInput = value)) }
     }
@@ -761,7 +739,7 @@ class SalaryViewModel(
             return
         }
         _uiState.update {
-            it.copy(sync = it.sync.copy(busy = true, statusText = app.getString(R.string.sync_pairing)))
+            it.copy(sync = it.sync.copy(busy = true, statusText = app.getString(R.string.sync_discovering_server)))
         }
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -789,8 +767,12 @@ class SalaryViewModel(
             it.copy(
                 sync = it.sync.copy(
                     paired = true,
+                    pairedServerId = syncSettings.getPinnedServerId(),
                     busy = false,
                     pairingCodeInput = "",
+                    sharedPairingCode = null,
+                    sharedPairingCodeExpiresAtMillis = null,
+                    sharedPairingCodeValidMinutes = null,
                     pendingPairingMode = if (serverInitialized) PAIR_MODE_JOIN else PAIR_MODE_REFERENCE,
                     pairPromptVisible = true,
                     trustedWifiSummary = syncSettings.trustedWifiSummary(),
@@ -810,9 +792,13 @@ class SalaryViewModel(
             it.copy(
                 sync = it.sync.copy(
                     paired = false,
+                    pairedServerId = null,
                     pairPromptVisible = false,
                     pendingPairingMode = null,
                     busy = false,
+                    sharedPairingCode = null,
+                    sharedPairingCodeExpiresAtMillis = null,
+                    sharedPairingCodeValidMinutes = null,
                     statusText = app.getString(R.string.sync_unpaired_status)
                 )
             )
@@ -863,6 +849,112 @@ class SalaryViewModel(
                 }
                 postMessage(failure)
             }
+        }
+    }
+
+    fun forgetServer() {
+        syncBusy.set(false)
+        syncManager.forgetServer()
+        restartSyncTriggers()
+        _uiState.update {
+            it.copy(
+                sync = it.sync.copy(
+                    paired = false,
+                    pairedServerId = null,
+                    pairingCodeInput = "",
+                    pairPromptVisible = false,
+                    pendingPairingMode = null,
+                    busy = false,
+                    sharedPairingCode = null,
+                    sharedPairingCodeExpiresAtMillis = null,
+                    sharedPairingCodeValidMinutes = null,
+                    statusText = app.getString(R.string.sync_unpaired_status)
+                )
+            )
+        }
+        refresh(false)
+        postMessage(R.string.sync_forgotten)
+    }
+
+    fun showPairingCodeForNewDevice() {
+        if (!_uiState.value.sync.paired) {
+            postMessage(R.string.sync_not_paired)
+            return
+        }
+        if (!syncBusy.compareAndSet(false, true)) return
+        _uiState.update {
+            it.copy(
+                sync = it.sync.copy(
+                    busy = true,
+                    sharedPairingCode = null,
+                    sharedPairingCodeExpiresAtMillis = null,
+                    sharedPairingCodeValidMinutes = null,
+                    statusText = app.getString(R.string.sync_pairing_code_requesting)
+                )
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val response = syncManager.requestPairingCode()
+                syncBusy.set(false)
+                val expiresAt = System.currentTimeMillis() +
+                    response.expiresInSeconds.coerceAtLeast(0) * 1000L
+                val minutes = maxOf(1, (response.expiresInSeconds + 59) / 60)
+                _uiState.update {
+                    it.copy(
+                        sync = it.sync.copy(
+                            busy = false,
+                            sharedPairingCode = response.code,
+                            sharedPairingCodeExpiresAtMillis = expiresAt,
+                            sharedPairingCodeValidMinutes = minutes,
+                            statusText = app.getString(R.string.sync_pairing_code_shown)
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                syncBusy.set(false)
+                val failure = app.getString(
+                    R.string.sync_pairing_code_failed,
+                    e.message ?: app.getString(R.string.generic_error)
+                )
+                _uiState.update {
+                    it.copy(sync = it.sync.copy(busy = false, statusText = failure))
+                }
+                postMessage(failure)
+            }
+        }
+    }
+
+    fun clearSharedPairingCode() {
+        val sync = _uiState.value.sync
+        if (sync.sharedPairingCode == null &&
+            sync.sharedPairingCodeExpiresAtMillis == null &&
+            sync.sharedPairingCodeValidMinutes == null
+        ) return
+        val shown = app.getString(R.string.sync_pairing_code_shown)
+        val requesting = app.getString(R.string.sync_pairing_code_requesting)
+        val freshStatus = if (sync.statusText == shown || sync.statusText == requesting) {
+            computeSyncStatus(sync.paired, sync.pendingCount, sync.conflictCount)
+        } else {
+            sync.statusText
+        }
+        _uiState.update {
+            it.copy(
+                sync = it.sync.copy(
+                    sharedPairingCode = null,
+                    sharedPairingCodeExpiresAtMillis = null,
+                    sharedPairingCodeValidMinutes = null,
+                    statusText = freshStatus
+                )
+            )
+        }
+    }
+
+    fun expireSharedPairingCode() {
+        val sync = _uiState.value.sync
+        val expiresAt = sync.sharedPairingCodeExpiresAtMillis ?: return
+        if (sync.sharedPairingCode != null && System.currentTimeMillis() >= expiresAt) {
+            clearSharedPairingCode()
         }
     }
 

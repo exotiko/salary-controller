@@ -17,6 +17,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import br.com.salarycontroller.R
 import br.com.salarycontroller.data.WorkMode
 import br.com.salarycontroller.sync.TrustedWifiManager
@@ -56,29 +58,27 @@ fun SyncSheet(
         viewModel.onWifiPermissionResult(granted)
     }
     var selectedConflict by remember { mutableStateOf<SyncConflictItem?>(null) }
+    var confirmForget by remember { mutableStateOf(false) }
+    val dismiss = {
+        viewModel.clearSharedPairingCode()
+        onDismiss()
+    }
+    LaunchedEffect(sync.sharedPairingCode, sync.sharedPairingCodeExpiresAtMillis) {
+        val expiresAt = sync.sharedPairingCodeExpiresAtMillis
+        if (sync.sharedPairingCode != null && expiresAt != null) {
+            val remaining = expiresAt - System.currentTimeMillis()
+            if (remaining > 0) delay(remaining)
+            viewModel.expireSharedPairingCode()
+        }
+    }
 
     FormSheet(
         title = stringResource(R.string.sync_title),
-        onDismissRequest = onDismiss,
+        onDismissRequest = dismiss,
         actions = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
+            TextButton(onClick = dismiss) { Text(stringResource(R.string.close)) }
         }
     ) {
-        SheetTextField(
-            value = sync.serverUrlInput,
-            onValueChange = viewModel::syncServerUrlInputChanged,
-            label = stringResource(R.string.sync_server_label),
-            keyboardType = KeyboardType.Uri,
-            imeAction = ImeAction.Done,
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedButton(
-            onClick = { viewModel.saveSyncAddress() },
-            enabled = !sync.busy,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(stringResource(R.string.sync_save_address))
-        }
         if (!sync.paired) {
             SheetTextField(
                 value = sync.pairingCodeInput,
@@ -102,6 +102,47 @@ fun SyncSheet(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary
             )
+            sync.pairedServerId?.takeIf { it.isNotBlank() }?.let { serverId ->
+                Text(
+                    text = stringResource(R.string.sync_server_identity, serverId.take(8)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            OutlinedButton(
+                onClick = { viewModel.showPairingCodeForNewDevice() },
+                enabled = !sync.busy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(stringResource(R.string.sync_show_pairing_code))
+            }
+            val sharedCode = sync.sharedPairingCode
+            if (!sharedCode.isNullOrBlank()) {
+                Text(
+                    text = stringResource(R.string.sync_pairing_code_share_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = sharedCode,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                sync.sharedPairingCodeValidMinutes?.let { minutes ->
+                    Text(
+                        text = stringResource(R.string.sync_pairing_code_validity, minutes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = { confirmForget = true },
+                enabled = !sync.busy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(stringResource(R.string.sync_forget_server))
+            }
         }
         Text(
             text = sync.statusText,
@@ -186,6 +227,32 @@ fun SyncSheet(
         }
     }
 
+    if (confirmForget) {
+        AlertDialog(
+            onDismissRequest = { confirmForget = false },
+            title = { Text(stringResource(R.string.sync_forget_title)) },
+            text = { Text(stringResource(R.string.sync_forget_message)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmForget = false
+                        viewModel.forgetServer()
+                    },
+                    enabled = !sync.busy
+                ) {
+                    Text(stringResource(R.string.sync_forget_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmForget = false },
+                    enabled = !sync.busy
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
     if (sync.pairPromptVisible && sync.pendingPairingMode != null) {
         PairConfirmationDialog(sync = sync, viewModel = viewModel)
     }

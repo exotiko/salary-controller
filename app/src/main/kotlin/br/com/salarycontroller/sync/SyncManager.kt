@@ -2,6 +2,9 @@ package br.com.salarycontroller.sync
 
 import android.content.Context
 import br.com.salarycontroller.data.SalaryRepository
+import br.com.salarycontroller.discovery.DiscoveredServer
+import br.com.salarycontroller.discovery.LocalServerDiscovery
+import br.com.salarycontroller.discovery.ServerDiscovery
 import br.com.salarycontroller.notifications.ReminderScheduler
 import br.com.salarycontroller.receipts.ReceiptStore
 import org.json.JSONArray
@@ -21,6 +24,7 @@ class SyncManager(
     context: Context,
     private val repository: SalaryRepository,
     private val settings: SyncSettings = SyncSettings(context),
+    private val discovery: ServerDiscovery = LocalServerDiscovery(context),
     private val clientFactory: (String) -> SyncApi = { SyncClient(it) }
 ) {
     private val appContext = context.applicationContext
@@ -30,23 +34,87 @@ class SyncManager(
         settings.getToken()?.takeIf { it.isNotBlank() && settings.isPaired() }
             ?: throw IllegalStateException("Pareie este celular com o servidor primeiro.")
 
-    private fun client(): SyncApi = clientFactory(settings.getServerUrl())
-
     fun pair(code: String, deviceLabel: String): PairingResponse {
         val normalizedCode = code.trim()
         if (normalizedCode.isEmpty()) throw IllegalArgumentException("Informe o código de pareamento.")
-        val response = client().pair(normalizedCode, deviceLabel.trim().ifBlank { "Celular" })
-        settings.savePairing(response.token, response.deviceId, deviceLabel.trim().ifBlank { "Celular" })
-        return response
+        if (!discovery.isOnWifi()) throw IOException("Conecte-se à Wi-Fi do servidor para parear.")
+        val servers = discovery.findAll()
+        if (servers.isEmpty()) throw IOException("Nenhum servidor local encontrado nesta Wi-Fi.")
+        val label = deviceLabel.trim().ifBlank { "Celular" }
+        var lastError: Exception? = null
+        var identityError: Exception? = null
+        for (server in servers) {
+            val response = try {
+                clientFactory(server.baseUrl).pair(normalizedCode, label)
+            } catch (e: Exception) {
+                lastError = e
+                continue
+            }
+            if (response.serverId.isBlank() || response.serverId != server.serverId) {
+                identityError = IOException("O servidor respondeu com uma identidade diferente da descoberta.")
+                continue
+            }
+            settings.savePairing(response.token, response.deviceId, label, response.serverId)
+            settings.saveCachedServerUrl(server.baseUrl)
+            return response
+        }
+        throw lastError ?: identityError ?: IOException("Não foi possível parear com o servidor local.")
     }
 
     fun cancelPairing() {
         settings.clearPairing()
     }
 
+    fun forgetServer() {
+        settings.clearPairing()
+        settings.setLastSyncAt(null)
+        settings.setLastSyncError(null)
+    }
+
+    private fun resolvePinnedServer(): DiscoveredServer {
+        val pinnedId = settings.getPinnedServerId()
+            ?: throw IOException("Servidor pareado não encontrado nesta Wi-Fi.")
+        if (!discovery.isOnWifi()) throw IOException("Conecte-se à Wi-Fi do servidor para sincronizar.")
+        val server = discovery.findPinned(pinnedId, settings.getCachedServerUrl())
+            ?: throw IOException("Servidor pareado não encontrado nesta Wi-Fi.")
+        settings.saveCachedServerUrl(server.baseUrl)
+        return server
+    }
+
+    private fun resolvePairedServer(): DiscoveredServer {
+        if (settings.getPinnedServerId() != null) return resolvePinnedServer()
+        // Older paired installs have a token but no pinned server ID yet: bind the
+        // server that accepts an authenticated read-only request.
+        if (!discovery.isOnWifi()) throw IOException("Conecte-se à Wi-Fi do servidor para sincronizar.")
+        val token = requireToken()
+        val cursor = repository.getSyncMeta("pull_cursor")?.toLongOrNull() ?: 0L
+        val servers = discovery.findAll()
+        if (servers.isEmpty()) throw IOException("Nenhum servidor local encontrado nesta Wi-Fi.")
+        var lastError: Exception? = null
+        for (server in servers) {
+            try {
+                clientFactory(server.baseUrl).pull(token, cursor)
+            } catch (e: Exception) {
+                lastError = e
+                continue
+            }
+            settings.savePinnedServer(server.serverId, server.baseUrl)
+            return server
+        }
+        throw lastError ?: IOException("Servidor pareado não encontrado nesta Wi-Fi.")
+    }
+
+    fun requestPairingCode(): PairingCodeResponse {
+        if (!settings.isPaired()) throw IllegalStateException("Pareie este celular com o servidor primeiro.")
+        val token = requireToken()
+        val server = resolvePairedServer()
+        return clientFactory(server.baseUrl).requestPairingCode(token)
+    }
+
     fun bootstrapAsReference() {
         val token = requireToken()
-        val client = client()
+        val server = resolvePairedServer()
+        val client = clientFactory(server.baseUrl)
         val snapshot = repository.exportSnapshotJson()
         val uploadedHashes = HashSet<String>()
         val receipts = snapshot.optJSONArray("receipts") ?: JSONArray()
@@ -76,7 +144,8 @@ class SyncManager(
 
     fun joinFromServer() {
         val token = requireToken()
-        val client = client()
+        val server = resolvePairedServer()
+        val client = clientFactory(server.baseUrl)
         val snapshot = client.pull(token, 0)
         if (!snapshot.optBoolean("initialized", false)) {
             throw IOException("O servidor ainda não possui dados compartilhados.")
@@ -152,8 +221,9 @@ class SyncManager(
     fun syncNow(): SyncSummary {
         if (!settings.isPaired()) throw IllegalStateException("Pareie este celular com o servidor primeiro.")
         val token = requireToken()
-        val client = client()
         return try {
+            val server = resolvePairedServer()
+            val client = clientFactory(server.baseUrl)
             uploadPendingReceipts(token, client)
             var pushed = 0
             while (true) {

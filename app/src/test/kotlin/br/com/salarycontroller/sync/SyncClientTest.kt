@@ -36,7 +36,11 @@ class SyncClientTest {
                     val body = JSONObject(String(request.body, Charsets.UTF_8))
                     assertEquals("123456", body.getString("code"))
                     assertEquals("Celular A", body.getString("device_label"))
-                    Response(200, """{"token":"tok","deviceId":"dev-1","initialized":false}""".toByteArray())
+                    Response(200, """{"token":"tok","deviceId":"dev-1","initialized":false,"serverId":"server-1"}""".toByteArray())
+                }
+                request.method == "POST" && request.path == "/sync/pairing-code" -> {
+                    assertEquals("Bearer tok", request.headers["authorization"])
+                    Response(200, """{"code":"654321","expiresInSeconds":600}""".toByteArray())
                 }
                 request.method == "POST" && request.path == "/sync/bootstrap" -> {
                     assertEquals("Bearer tok", request.headers["authorization"])
@@ -63,6 +67,11 @@ class SyncClientTest {
         assertEquals("tok", pairing.token)
         assertEquals("dev-1", pairing.deviceId)
         assertFalse(pairing.initialized)
+        assertEquals("server-1", pairing.serverId)
+
+        val pairingCode = client.requestPairingCode("tok")
+        assertEquals("654321", pairingCode.code)
+        assertEquals(600, pairingCode.expiresInSeconds)
 
         val bootstrap = client.bootstrap("tok", JSONObject().put("employees", JSONArray()))
         assertEquals(3L, bootstrap.getLong("latestRevision"))
@@ -77,7 +86,7 @@ class SyncClientTest {
 
         val pull = client.pull("tok", 3)
         assertEquals(5L, pull.getLong("latestRevision"))
-        assertEquals(4, requests.size)
+        assertEquals(5, requests.size)
     }
 
     @Test
@@ -132,7 +141,7 @@ class SyncClientTest {
     @Test
     fun httpErrorsAndOversizedReceiptsAreRejected() {
         val local = TestSyncServer { request ->
-            if (request.path == "/sync/pull?since=0") {
+            if (request.path == "/sync/pull?since=0" || request.path == "/sync/pairing-code") {
                 Response(401, """{"error":"unauthorized","message":"Token inválido"}""".toByteArray())
             } else {
                 Response(404, "not found".toByteArray())
@@ -143,6 +152,8 @@ class SyncClientTest {
         val error = assertThrows(SyncHttpException::class.java) { client.pull("bad", 0) }
         assertEquals(401, error.statusCode)
         assertTrue(error.message!!.contains("Token inválido"))
+        val codeError = assertThrows(SyncHttpException::class.java) { client.requestPairingCode("bad") }
+        assertEquals(401, codeError.statusCode)
 
         val huge = File(Files.createTempDirectory("sync-client").toFile(), "huge.pdf")
         huge.writeBytes(ByteArray((SyncClient.MAX_RECEIPT_BYTES + 1).toInt()))

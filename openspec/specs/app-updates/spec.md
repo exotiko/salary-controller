@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lets the user update the app from a manually configured server on the local network without Google Play, while verifying the downloaded APK and preserving local app data.
+Lets the user update the app from a discovered server on the local network without Google Play, while verifying the downloaded APK and preserving local app data.
 
 ## Requirements
 
@@ -79,3 +79,18 @@ The repository SHALL include a Python standard-library update server that serves
 #### Scenario: Server serves update metadata contract
 - **WHEN** the app requests `<baseUrl>/latest.json` from the running server
 - **THEN** the response contains the version code, version name, APK file name, SHA-256, and optional release notes expected by the app
+
+### Requirement: Bump the app version for every app change
+Every change to the app's code or behavior SHALL increment `versionCode` above the previously delivered value and update `versionName` in `app/build.gradle`, so the changed build is treated as a newer update and never reuses a version code.
+
+#### Scenario: App change increments the version
+- **WHEN** any app code, behavior, or UI change is made
+- **THEN** `app/build.gradle` specifies a `versionCode` higher than the previously delivered version and a matching new `versionName`
+
+#### Scenario: Built APK reports the bumped version
+- **WHEN** the debug or release APK is built after an app change
+- **THEN** the APK package version code and name match the bumped values in `app/build.gradle`
+
+#### Scenario: Update server advertises the bumped build
+- **WHEN** the bundled update server serves the APK built after an app change
+- **THEN** `latest.json` reports the same `versionCode` and `versionName` as the built APK

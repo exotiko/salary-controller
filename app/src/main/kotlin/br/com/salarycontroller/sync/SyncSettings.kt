@@ -1,8 +1,6 @@
 package br.com.salarycontroller.sync
 
 import android.content.Context
-import br.com.salarycontroller.updates.ServerAddress
-import br.com.salarycontroller.updates.UpdateSettings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -16,17 +14,25 @@ class SyncSettings(context: Context) {
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    fun getServerUrl(): String =
-        preferences.getString(KEY_SERVER_URL, null) ?: UpdateSettings(appContext).getServerUrl()
+    fun getPinnedServerId(): String? =
+        preferences.getString(KEY_PAIRED_SERVER_ID, null)?.trim()?.takeIf { it.isNotEmpty() }
 
-    fun saveServerUrl(raw: String): String {
-        val normalized = ServerAddress.normalizeAndValidate(raw)
-        preferences.edit().putString(KEY_SERVER_URL, normalized).apply()
-        return normalized
+    fun getCachedServerUrl(): String? =
+        preferences.getString(KEY_CACHED_SERVER_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun savePinnedServer(serverId: String, cachedUrl: String?) {
+        preferences.edit().apply {
+            putString(KEY_PAIRED_SERVER_ID, serverId.trim())
+            if (cachedUrl != null) putString(KEY_CACHED_SERVER_URL, cachedUrl)
+            else remove(KEY_CACHED_SERVER_URL)
+        }.apply()
     }
 
-    fun clearServerUrl() {
-        preferences.edit().remove(KEY_SERVER_URL).apply()
+    fun saveCachedServerUrl(cachedUrl: String?) {
+        preferences.edit().apply {
+            if (cachedUrl != null) putString(KEY_CACHED_SERVER_URL, cachedUrl)
+            else remove(KEY_CACHED_SERVER_URL)
+        }.apply()
     }
 
     fun isPaired(): Boolean =
@@ -39,16 +45,23 @@ class SyncSettings(context: Context) {
 
     fun getDeviceLabel(): String = preferences.getString(KEY_DEVICE_LABEL, null) ?: "Celular"
 
-    fun savePairing(token: String, deviceId: String, deviceLabel: String) {
-        preferences.edit()
-            .putString(KEY_TOKEN, token)
-            .putString(KEY_DEVICE_ID, deviceId)
-            .putString(KEY_DEVICE_LABEL, deviceLabel)
-            .apply()
+    fun savePairing(token: String, deviceId: String, deviceLabel: String, serverId: String? = null) {
+        preferences.edit().apply {
+            putString(KEY_TOKEN, token)
+            putString(KEY_DEVICE_ID, deviceId)
+            putString(KEY_DEVICE_LABEL, deviceLabel)
+            if (serverId != null) putString(KEY_PAIRED_SERVER_ID, serverId.trim())
+            else remove(KEY_PAIRED_SERVER_ID)
+        }.apply()
     }
 
     fun clearPairing() {
-        preferences.edit().remove(KEY_TOKEN).remove(KEY_DEVICE_ID).apply()
+        preferences.edit()
+            .remove(KEY_TOKEN)
+            .remove(KEY_DEVICE_ID)
+            .remove(KEY_PAIRED_SERVER_ID)
+            .remove(KEY_CACHED_SERVER_URL)
+            .apply()
     }
 
     fun getTrustedWifis(): List<TrustedWifi> {
@@ -141,11 +154,12 @@ class SyncSettings(context: Context) {
 
     companion object {
         const val PREFERENCES_NAME = "app_sync"
-        private const val KEY_SERVER_URL = "server_url"
         private const val KEY_TOKEN = "device_token"
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_DEVICE_LABEL = "device_label"
         private const val KEY_TRUSTED_WIFI = "trusted_wifi"
+        private const val KEY_PAIRED_SERVER_ID = "paired_server_id"
+        private const val KEY_CACHED_SERVER_URL = "cached_server_url"
         private const val KEY_LAST_SYNC_AT = "last_sync_at"
         private const val KEY_LAST_SYNC_ERROR = "last_sync_error"
         private val MAC_REGEX = Regex("^([0-9a-f]{2}:){5}[0-9a-f]{2}$")

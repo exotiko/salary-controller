@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lets paired Android phones co-edit the complete salary dataset through a user-configured LAN server on a trusted Wi-Fi network while supporting offline edits, explicit conflict choices, and synced reminders and receipts.
+Lets paired Android phones co-edit the complete salary dataset through a discovered LAN server on a trusted Wi-Fi network while supporting offline edits, explicit conflict choices, and synced reminders and receipts.
 
 ## Requirements
 
