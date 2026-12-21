@@ -78,10 +78,16 @@ it with the short identity shown in the app's sync sheet.
   - `sync.sqlite3` — canonical SQLite database with all phone data, the server ID, device tokens, and sync metadata
   - `receipts/<sha256>` — content-addressed receipt files (PDF, JPEG, PNG, GIF, WebP)
   - `backups/` — SQLite backup copies made before opening an existing database
-- The app finds the server automatically: while on Wi-Fi it probes its current local IPv4
-  subnet on port `8080` with `GET /discover`; there is no server address field to fill in.
-  The phone and server must be on the same Wi-Fi/LAN (not mobile data, not guest Wi-Fi with
-  client isolation).
+- **Remembered server and discovery:** after finding a server, the app remembers its base
+  URL (and server ID) in app-private preferences. On Wi-Fi, update checks, syncing,
+  pairing-code requests, and pairing try that remembered address first and run subnet
+  discovery only when the remembered address is unreachable, returns invalid update
+  metadata, rejects pairing, or reports a different server ID. Update checks call
+  `/latest.json` directly on the remembered URL with short timeouts; paired sync still
+  verifies `/discover` against the stored server ID before sending any token or salary data
+  and does not run discovery after an authenticated `401`. There is no server address field
+  to fill in. The phone and server must be on the same Wi-Fi/LAN (not mobile data, not guest
+  Wi-Fi with client isolation).
 - **Reference phone:** connect the phone to the same Wi-Fi as the server, open
   `Sincronização` in `Ajustes`, enter a 6-digit pairing code (from the server console), and
   choose to upload this phone as the reference. The server refuses the phone if the code is
@@ -97,20 +103,23 @@ it with the short identity shown in the app's sync sheet.
   server is forgotten, or the code expires.
 - Later phones joining an initialized server download the existing snapshot and replace
   local data only after confirmation. A later phone cannot overwrite an initialized server.
-- **Server identity pinning:** pairing stores the discovered server's `serverId` on the phone.
-  Every sync (and pairing-code request) uses only a discovered server with that same ID; a
-  different server on the same Wi-Fi is ignored and no token or salary data is sent to it. If
-  only another server is found, the app reports that the paired server was not found.
-- **Moving to another network or machine:** keep the phone and server on the same Wi-Fi. The
-  app discovers the server at its new DHCP address automatically because the server ID stays
-  the same; add the new Wi-Fi to the trusted Wi-Fi allowlist for automatic sync (manual sync
-  still uses the paired server identity). To replace the server PC, copy or restore the whole
-  `update-server/data/` directory (`sync.sqlite3` and `receipts/`); that preserves the server
-  ID and paired device tokens so existing phones keep working. A fresh data directory creates
-  a new server ID: on each phone open `Sincronização` and tap **`Desparear servidor`**, then
-  pair it with the new server's code. Forgetting a server clears the phone's token, pinned ID,
-  and cached address, keeps local salary data and trusted Wi-Fi entries, and does not revoke
-  the old token on the server (revoke/remove that device on the server side if needed).
+- **Server identity pinning:** pairing stores the server's `serverId` on the phone.
+  Every sync and pairing-code request checks the remembered/discovered server identity
+  with `GET /discover` and uses only a server with that same ID; a different server on the
+  same Wi-Fi is ignored and no token or salary data is sent to it. If only another server
+  is found, the app reports that the paired server was not found.
+- **Moving to another network or machine:** keep the phone and server on the same Wi-Fi.
+  The remembered URL fails its quick check and the app runs discovery on the current Wi-Fi,
+  finds the same server ID at its new DHCP address, replaces the remembered URL, and
+  continues; add the new Wi-Fi to the trusted Wi-Fi allowlist for automatic sync (manual
+  sync still uses the paired server identity). To replace the server PC, copy or restore
+  the whole `update-server/data/` directory (`sync.sqlite3` and `receipts/`); that preserves
+  the server ID and paired device tokens so existing phones keep working. A fresh data
+  directory creates a new server ID: on each phone open `Sincronização` and tap
+  **`Desparear servidor`**, then pair it with the new server's code. Forgetting a server
+  clears the phone's token, pinned ID, remembered URL, and cached address, keeps local
+  salary data and trusted Wi-Fi entries, and does not revoke the old token on the server
+  (revoke/remove that device on the server side if needed).
 - Sync requests are only made by the app while it verifies the saved trusted Wi-Fi (SSID plus
   BSSID allowlist); discovery and sync only run while connected to Wi-Fi. All shared data
   stays on this LAN server; nothing is sent to the internet or a cloud service.
@@ -162,12 +171,13 @@ Use a trusted home Wi-Fi network (prefer WPA2/WPA3); avoid public/shared Wi-Fi.
 
 ## Discovery and network check
 
-The app scans the phone's current local IPv4 subnet on port `8080` (for a `/24` or narrower
-subnet it scans that subnet; wider subnets are capped to the phone's `/24`) and accepts only a
-valid `GET /discover` response. It does not use manual addresses.
+The app tries the remembered server URL first. When no remembered URL exists or it fails,
+the app scans the phone's current local IPv4 `/24` on port `8080` using direct
+`GET /discover` probes in small batches and accepts only a valid response. It does not use
+manual addresses.
 
-- **Android emulator on the same machine:** the emulator's `10.0.2.0/24` network includes the host alias `10.0.2.2`, so the sweep reaches the server on `10.0.2.2:8080`.
-- **Physical phone on the same Wi-Fi/LAN:** the sweep finds the server at the Windows LAN IPv4 address on port `8080` (for example `http://192.168.0.10:8080`).
+- **Android emulator on the same machine:** the emulator's `10.0.2.0/24` network includes the host alias `10.0.2.2`, so discovery reaches the server on `10.0.2.2:8080`.
+- **Physical phone on the same Wi-Fi/LAN:** discovery finds the server at the Windows LAN IPv4 address on port `8080` (for example `http://192.168.0.10:8080`).
 - Test discovery from a device browser or with curl:
   `http://<server-address>:8080/discover` should return `{"service":"salary-controller","protocol":1,"serverId":"..."}`.
 

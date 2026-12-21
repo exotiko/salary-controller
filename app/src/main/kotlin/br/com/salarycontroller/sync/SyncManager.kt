@@ -3,6 +3,7 @@ package br.com.salarycontroller.sync
 import android.content.Context
 import br.com.salarycontroller.data.SalaryRepository
 import br.com.salarycontroller.discovery.DiscoveredServer
+import br.com.salarycontroller.discovery.KnownServerCache
 import br.com.salarycontroller.discovery.LocalServerDiscovery
 import br.com.salarycontroller.discovery.ServerDiscovery
 import br.com.salarycontroller.notifications.ReminderScheduler
@@ -25,6 +26,7 @@ class SyncManager(
     private val repository: SalaryRepository,
     private val settings: SyncSettings = SyncSettings(context),
     private val discovery: ServerDiscovery = LocalServerDiscovery(context),
+    private val cache: KnownServerCache = KnownServerCache(context),
     private val clientFactory: (String) -> SyncApi = { SyncClient(it) }
 ) {
     private val appContext = context.applicationContext
@@ -38,11 +40,35 @@ class SyncManager(
         val normalizedCode = code.trim()
         if (normalizedCode.isEmpty()) throw IllegalArgumentException("Informe o código de pareamento.")
         if (!discovery.isOnWifi()) throw IOException("Conecte-se à Wi-Fi do servidor para parear.")
-        val servers = discovery.findAll()
-        if (servers.isEmpty()) throw IOException("Nenhum servidor local encontrado nesta Wi-Fi.")
         val label = deviceLabel.trim().ifBlank { "Celular" }
+        val triedUrls = HashSet<String>()
         var lastError: Exception? = null
         var identityError: Exception? = null
+
+        val remembered = cache.get()
+        if (remembered != null) {
+            triedUrls.add(remembered.baseUrl)
+            try {
+                val response = clientFactory(remembered.baseUrl).pair(normalizedCode, label)
+                val responseServerId = response.serverId.trim()
+                val expectedId = remembered.serverId?.trim()?.takeIf { it.isNotEmpty() }
+                if (responseServerId.isNotEmpty() &&
+                    (expectedId == null || expectedId == responseServerId)
+                ) {
+                    settings.savePairing(response.token, response.deviceId, label, responseServerId)
+                    cache.save(DiscoveredServer(remembered.baseUrl, responseServerId))
+                    return response
+                }
+                identityError = IOException("O servidor respondeu com uma identidade diferente da descoberta.")
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+
+        val servers = discovery.findAll().filter { it.baseUrl !in triedUrls }
+        if (servers.isEmpty()) {
+            throw lastError ?: identityError ?: IOException("Nenhum servidor local encontrado nesta Wi-Fi.")
+        }
         for (server in servers) {
             val response = try {
                 clientFactory(server.baseUrl).pair(normalizedCode, label)
@@ -55,7 +81,7 @@ class SyncManager(
                 continue
             }
             settings.savePairing(response.token, response.deviceId, label, response.serverId)
-            settings.saveCachedServerUrl(server.baseUrl)
+            cache.save(server)
             return response
         }
         throw lastError ?: identityError ?: IOException("Não foi possível parear com o servidor local.")
@@ -67,6 +93,7 @@ class SyncManager(
 
     fun forgetServer() {
         settings.clearPairing()
+        cache.clear()
         settings.setLastSyncAt(null)
         settings.setLastSyncError(null)
     }
@@ -75,9 +102,16 @@ class SyncManager(
         val pinnedId = settings.getPinnedServerId()
             ?: throw IOException("Servidor pareado não encontrado nesta Wi-Fi.")
         if (!discovery.isOnWifi()) throw IOException("Conecte-se à Wi-Fi do servidor para sincronizar.")
-        val server = discovery.findPinned(pinnedId, settings.getCachedServerUrl())
+        val remembered = cache.get()
+        if (remembered != null && (remembered.serverId == null || remembered.serverId == pinnedId)) {
+            discovery.validateCached(remembered.baseUrl, pinnedId)?.let { server ->
+                cache.save(server.baseUrl, pinnedId)
+                return server
+            }
+        }
+        val server = discovery.findPinned(pinnedId, null)
             ?: throw IOException("Servidor pareado não encontrado nesta Wi-Fi.")
-        settings.saveCachedServerUrl(server.baseUrl)
+        cache.save(server.baseUrl, pinnedId)
         return server
     }
 
@@ -98,7 +132,8 @@ class SyncManager(
                 lastError = e
                 continue
             }
-            settings.savePinnedServer(server.serverId, server.baseUrl)
+            settings.savePinnedServer(server.serverId)
+            cache.save(server)
             return server
         }
         throw lastError ?: IOException("Servidor pareado não encontrado nesta Wi-Fi.")

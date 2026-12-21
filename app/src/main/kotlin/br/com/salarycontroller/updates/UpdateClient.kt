@@ -11,8 +11,12 @@ import java.security.MessageDigest
 
 class UpdateClient {
     @Throws(IOException::class)
-    fun fetchManifest(baseUrl: String): UpdateManifest {
-        val connection = open("$baseUrl/latest.json")
+    fun fetchManifest(
+        baseUrl: String,
+        connectTimeoutMs: Int = UpdateLimits.MANIFEST_CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = UpdateLimits.MANIFEST_READ_TIMEOUT_MS
+    ): UpdateManifest {
+        val connection = open("$baseUrl/latest.json", connectTimeoutMs, readTimeoutMs)
         try {
             val code = connection.responseCode
             if (code != HttpURLConnection.HTTP_OK) {
@@ -84,11 +88,15 @@ class UpdateClient {
         }
     }
 
-    private fun open(url: String): HttpURLConnection {
+    private fun open(
+        url: String,
+        connectTimeoutMs: Int = UpdateLimits.CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = UpdateLimits.READ_TIMEOUT_MS
+    ): HttpURLConnection {
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.requestMethod = "GET"
-        connection.connectTimeout = UpdateLimits.CONNECT_TIMEOUT_MS
-        connection.readTimeout = UpdateLimits.READ_TIMEOUT_MS
+        connection.connectTimeout = connectTimeoutMs
+        connection.readTimeout = readTimeoutMs
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         connection.setRequestProperty("Accept", "*/*")

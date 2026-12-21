@@ -3,6 +3,7 @@ package br.com.salarycontroller.sync
 import android.content.Context
 import android.content.SharedPreferences
 import br.com.salarycontroller.data.SalaryDbHelper
+import br.com.salarycontroller.discovery.KnownServerCache
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +25,7 @@ class TrustedWifiTest {
         context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences(SyncSettings.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
         context.getSharedPreferences("app_updates", Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
         settings = SyncSettings(context)
     }
 
@@ -31,43 +33,35 @@ class TrustedWifiTest {
     fun tearDown() {
         context.getSharedPreferences(SyncSettings.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
         context.getSharedPreferences("app_updates", Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
     @Test
-    fun pinnedServerAndCachedUrlPersistWhileOldManualUrlIsIgnored() {
+    fun pinnedServerPersistsWhileOldManualUrlIsIgnored() {
         context.getSharedPreferences(SyncSettings.PREFERENCES_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString("server_url", "http://192.168.0.20:8080")
             .apply()
         assertNull(settings.getPinnedServerId())
-        assertNull(settings.getCachedServerUrl())
 
-        settings.savePinnedServer("server-a", "http://192.168.0.20:8080")
+        settings.savePinnedServer("server-a")
         assertEquals("server-a", SyncSettings(context).getPinnedServerId())
-        assertEquals("http://192.168.0.20:8080", SyncSettings(context).getCachedServerUrl())
-        settings.saveCachedServerUrl(null)
-        assertNull(settings.getCachedServerUrl())
-        assertEquals("server-a", settings.getPinnedServerId())
 
         settings.clearPairing()
         assertNull(settings.getPinnedServerId())
-        assertNull(settings.getCachedServerUrl())
     }
 
     @Test
     fun pairingPersistsTokenAndCanBeCleared() {
         assertFalse(settings.isPaired())
         settings.savePairing("token", "device", "Celular A", "server-a")
-        settings.saveCachedServerUrl("http://192.168.0.20:8080")
         assertTrue(SyncSettings(context).isPaired())
         assertEquals("token", settings.getToken())
         assertEquals("device", settings.getDeviceId())
         assertEquals("server-a", settings.getPinnedServerId())
-        assertEquals("http://192.168.0.20:8080", settings.getCachedServerUrl())
         settings.clearPairing()
         assertFalse(settings.isPaired())
         assertNull(settings.getPinnedServerId())
-        assertNull(settings.getCachedServerUrl())
     }
 
     @Test

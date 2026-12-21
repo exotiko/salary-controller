@@ -60,7 +60,16 @@ class SyncClient(private val baseUrl: String) : SyncApi {
             .put("device_label", deviceLabel)
             .toString()
             .toByteArray(Charsets.UTF_8)
-        val response = JSONObject(execute("POST", "/sync/pair", body, emptyMap()).toString(Charsets.UTF_8))
+        val response = JSONObject(
+            execute(
+                "POST",
+                "/sync/pair",
+                body,
+                emptyMap(),
+                connectTimeoutMs = PAIR_CONNECT_TIMEOUT_MS,
+                readTimeoutMs = PAIR_READ_TIMEOUT_MS
+            ).toString(Charsets.UTF_8)
+        )
         return PairingResponse(
             response.getString("token"),
             response.getString("deviceId"),
@@ -193,9 +202,11 @@ class SyncClient(private val baseUrl: String) : SyncApi {
         method: String,
         path: String,
         body: ByteArray?,
-        headers: Map<String, String>
+        headers: Map<String, String>,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = READ_TIMEOUT_MS
     ): ByteArray {
-        val connection = open(path)
+        val connection = open(path, connectTimeoutMs, readTimeoutMs)
         try {
             connection.requestMethod = method
             connection.setRequestProperty("Accept", "application/json")
@@ -223,10 +234,14 @@ class SyncClient(private val baseUrl: String) : SyncApi {
         return JSONObject(String(bytes, Charsets.UTF_8))
     }
 
-    private fun open(path: String): HttpURLConnection {
+    private fun open(
+        path: String,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = READ_TIMEOUT_MS
+    ): HttpURLConnection {
         val connection = URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection
-        connection.connectTimeout = CONNECT_TIMEOUT_MS
-        connection.readTimeout = READ_TIMEOUT_MS
+        connection.connectTimeout = connectTimeoutMs
+        connection.readTimeout = readTimeoutMs
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         return connection
@@ -276,5 +291,7 @@ class SyncClient(private val baseUrl: String) : SyncApi {
         private const val MAX_ERROR_BYTES = 64 * 1024
         private const val CONNECT_TIMEOUT_MS = 10_000
         private const val READ_TIMEOUT_MS = 30_000
+        private const val PAIR_CONNECT_TIMEOUT_MS = 2_000
+        private const val PAIR_READ_TIMEOUT_MS = 5_000
     }
 }

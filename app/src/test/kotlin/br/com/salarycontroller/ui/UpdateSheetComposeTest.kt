@@ -15,6 +15,7 @@ import androidx.lifecycle.SavedStateHandle
 import br.com.salarycontroller.R
 import br.com.salarycontroller.data.SalaryDbHelper
 import br.com.salarycontroller.discovery.DiscoveredServer
+import br.com.salarycontroller.discovery.KnownServerCache
 import br.com.salarycontroller.discovery.ServerDiscovery
 import br.com.salarycontroller.ui.screens.UpdateSheet
 import br.com.salarycontroller.updates.AppVersion
@@ -45,6 +46,7 @@ class UpdateSheetComposeTest {
         app = RuntimeEnvironment.getApplication()
         app.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
         app.getSharedPreferences(SalaryDbHelper.STATE_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
+        app.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
         File(app.filesDir, "receipts").listFiles()?.forEach { it.delete() }
     }
 
@@ -52,6 +54,7 @@ class UpdateSheetComposeTest {
     fun tearDown() {
         app.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
         app.getSharedPreferences(SalaryDbHelper.STATE_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
+        app.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
     @Test

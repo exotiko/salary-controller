@@ -6,6 +6,7 @@ import br.com.salarycontroller.calendar.InstallmentPlanner
 import br.com.salarycontroller.data.SalaryDbHelper
 import br.com.salarycontroller.data.SalaryRepository
 import br.com.salarycontroller.discovery.DiscoveredServer
+import br.com.salarycontroller.discovery.KnownServerCache
 import br.com.salarycontroller.discovery.ServerDiscovery
 import br.com.salarycontroller.receipts.ReceiptStore
 import org.json.JSONArray
@@ -34,6 +35,7 @@ class SyncManagerTest {
     private lateinit var planner: InstallmentPlanner
     private lateinit var fake: FakeSyncApi
     private lateinit var discovery: FakeDiscovery
+    private lateinit var cache: KnownServerCache
     private lateinit var manager: SyncManager
 
     @Before
@@ -42,12 +44,14 @@ class SyncManagerTest {
         context.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
         context.getSharedPreferences(SalaryDbHelper.STATE_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
         context.getSharedPreferences(SyncSettings.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
         File(context.filesDir, "receipts").listFiles()?.forEach { it.delete() }
         repository = SalaryRepository(context)
         settings = SyncSettings(context)
         fake = FakeSyncApi()
         discovery = FakeDiscovery()
-        manager = SyncManager(context, repository, settings, discovery) { fake }
+        cache = KnownServerCache(context)
+        manager = SyncManager(context, repository, settings, discovery, cache) { fake }
         val json = javaClass.classLoader.getResourceAsStream("manaus_2027.json")!!.use { input ->
             String(input.readAllBytes(), Charsets.UTF_8)
         }
@@ -60,6 +64,7 @@ class SyncManagerTest {
         context.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
         context.getSharedPreferences(SalaryDbHelper.STATE_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
         context.getSharedPreferences(SyncSettings.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
         File(context.filesDir, "receipts").listFiles()?.forEach { it.delete() }
     }
 
@@ -97,7 +102,8 @@ class SyncManagerTest {
         assertEquals("tok-1", settings.getToken())
         assertEquals("dev-1", settings.getDeviceId())
         assertEquals("server-1", settings.getPinnedServerId())
-        assertEquals("http://192.168.0.10:8080", settings.getCachedServerUrl())
+        assertEquals("http://192.168.0.10:8080", cache.getUrl())
+        assertEquals("server-1", cache.getServerId())
 
         manager.bootstrapAsReference()
         assertTrue(fake.bootstrapCalled)
@@ -350,7 +356,8 @@ class SyncManagerTest {
         assertEquals("token-b", response.token)
         assertEquals(listOf(serverA.baseUrl, serverB.baseUrl), tried)
         assertEquals("server-b", settings.getPinnedServerId())
-        assertEquals(serverB.baseUrl, settings.getCachedServerUrl())
+        assertEquals(serverB.baseUrl, cache.getUrl())
+        assertEquals("server-b", cache.getServerId())
         assertTrue(settings.isPaired())
     }
 
@@ -361,7 +368,7 @@ class SyncManagerTest {
         assertFalse(settings.isPaired())
         assertNull(settings.getToken())
         assertNull(settings.getPinnedServerId())
-        assertNull(settings.getCachedServerUrl())
+        assertNull(cache.get())
     }
 
     @Test
@@ -398,7 +405,8 @@ class SyncManagerTest {
         val summary = manager.syncNow()
         assertEquals(0, summary.conflicts)
         assertEquals("server-b", settings.getPinnedServerId())
-        assertEquals("http://192.168.0.30:8080", settings.getCachedServerUrl())
+        assertEquals("http://192.168.0.30:8080", cache.getUrl())
+        assertEquals("server-b", cache.getServerId())
         assertEquals(2, pulls)
     }
 
@@ -425,15 +433,155 @@ class SyncManagerTest {
         repository.saveProfile("Ana", 10000L, 20000L, 1000L, 9, 0)
         settings.addTrustedWifi("Casa", "AA:BB:CC:DD:EE:01")
         settings.savePairing("tok", "dev", "Celular A", "server-1")
-        settings.saveCachedServerUrl("http://192.168.0.10:8080")
+        cache.save("http://192.168.0.10:8080", "server-1")
         manager.forgetServer()
         assertFalse(settings.isPaired())
         assertNull(settings.getToken())
         assertNull(settings.getDeviceId())
         assertNull(settings.getPinnedServerId())
-        assertNull(settings.getCachedServerUrl())
+        assertNull(cache.get())
+        assertNull(cache.getUrl())
         assertEquals(1, settings.getTrustedWifis().size)
         assertEquals("Ana", repository.getProfile().personName)
+    }
+
+    @Test
+    fun cachedSyncUsesRememberedUrlWithSingleIdentityCheckAndNoSweep() {
+        settings.savePairing("tok", "dev", "Celular A", "server-1")
+        cache.save("http://192.168.0.10:8080", "server-1")
+        var pulls = 0
+        fake.pullHandler = { _, _ ->
+            pulls++
+            JSONObject().put("initialized", true).put("latestRevision", 1)
+        }
+        manager.syncNow()
+        assertEquals(1, pulls)
+        assertEquals(1, discovery.validateCachedCalls)
+        assertEquals(0, discovery.findPinnedCalls)
+        assertEquals(0, discovery.findAllCalls)
+        assertEquals("http://192.168.0.10:8080", cache.getUrl())
+        assertEquals("server-1", cache.getServerId())
+    }
+
+    @Test
+    fun cachedSyncMismatchSweepsOnceWithoutRevalidatingCacheAndUpdatesRememberedUrl() {
+        settings.savePairing("tok", "dev", "Celular A", "server-1")
+        cache.save("http://192.168.0.50:8080", "server-1")
+        discovery.servers = listOf(DiscoveredServer("http://192.168.0.30:8080", "server-1"))
+        fake.pullHandler = { _, _ ->
+            JSONObject().put("initialized", true).put("latestRevision", 1)
+        }
+        manager.syncNow()
+        assertEquals(1, discovery.validateCachedCalls)
+        assertEquals(1, discovery.findPinnedCalls)
+        assertEquals("http://192.168.0.30:8080", cache.getUrl())
+        assertEquals("server-1", cache.getServerId())
+    }
+
+    @Test
+    fun cachedSync401DoesNotTriggerRediscovery() {
+        settings.savePairing("tok", "dev", "Celular A", "server-1")
+        cache.save("http://192.168.0.10:8080", "server-1")
+        fake.pullHandler = { _, _ -> throw SyncHttpException(401, "unauthorized") }
+        val error = assertThrows(SyncHttpException::class.java) { manager.syncNow() }
+        assertEquals(401, error.statusCode)
+        assertEquals(1, discovery.validateCachedCalls)
+        assertEquals(0, discovery.findPinnedCalls)
+        assertEquals(0, discovery.findAllCalls)
+        assertEquals("http://192.168.0.10:8080", cache.getUrl())
+    }
+
+    @Test
+    fun cachedPairingCodeRequestUsesRememberedUrlWithoutDiscovery() {
+        settings.savePairing("tok", "dev", "Celular A", "server-1")
+        cache.save("http://192.168.0.10:8080", "server-1")
+        fake.pairingCodeResponse = PairingCodeResponse("777777", 600)
+        val code = manager.requestPairingCode()
+        assertEquals("777777", code.code)
+        assertEquals(1, discovery.validateCachedCalls)
+        assertEquals(0, discovery.findPinnedCalls)
+        assertEquals(0, discovery.findAllCalls)
+        assertEquals("tok", fake.pairingCodeToken)
+    }
+
+    @Test
+    fun cachedPairingUsesRememberedServerWithoutDiscovery() {
+        cache.save("http://192.168.0.10:8080", "server-1")
+        fake.pairResponse = PairingResponse("tok", "dev", false, "server-1")
+        val result = manager.pair("123456", "Celular")
+        assertEquals("tok", result.token)
+        assertEquals(1, fake.pairCalls)
+        assertEquals(0, discovery.validateCachedCalls)
+        assertEquals(0, discovery.findAllCalls)
+        assertEquals("server-1", settings.getPinnedServerId())
+        assertEquals("http://192.168.0.10:8080", cache.getUrl())
+    }
+
+    @Test
+    fun cachedPairingRejectionFallsBackToDiscoveredServerAndPinsIt() {
+        val rememberedUrl = "http://192.168.0.10:8080"
+        cache.save(rememberedUrl, "server-1")
+        discovery.servers = listOf(DiscoveredServer("http://192.168.0.30:8080", "server-2"))
+        val cachedApi = FakeSyncApi().apply {
+            pairHandler = { _, _ -> throw SyncHttpException(401, "invalid_pairing_code") }
+        }
+        val discoveredApi = FakeSyncApi().apply {
+            pairResponse = PairingResponse("token-2", "dev-2", true, "server-2")
+        }
+        val tried = ArrayList<String>()
+        val multiManager = SyncManager(context, repository, settings, discovery, cache) { url ->
+            tried.add(url)
+            if (url == rememberedUrl) cachedApi else discoveredApi
+        }
+        val response = multiManager.pair("123456", "Celular Novo")
+        assertEquals("token-2", response.token)
+        assertEquals(listOf(rememberedUrl, "http://192.168.0.30:8080"), tried)
+        assertEquals("server-2", settings.getPinnedServerId())
+        assertEquals("http://192.168.0.30:8080", cache.getUrl())
+        assertEquals("server-2", cache.getServerId())
+    }
+
+    @Test
+    fun cachedPairingNetworkFailureFallsBackToDiscoveredServer() {
+        val rememberedUrl = "http://192.168.0.10:8080"
+        cache.save(rememberedUrl, "server-1")
+        discovery.servers = listOf(DiscoveredServer("http://192.168.0.30:8080", "server-1"))
+        val cachedApi = FakeSyncApi().apply {
+            pairHandler = { _, _ -> throw IOException("timeout") }
+        }
+        val discoveredApi = FakeSyncApi().apply {
+            pairResponse = PairingResponse("token-1", "dev-1", true, "server-1")
+        }
+        val multiManager = SyncManager(context, repository, settings, discovery, cache) { url ->
+            if (url == rememberedUrl) cachedApi else discoveredApi
+        }
+        val response = multiManager.pair("123456", "Celular")
+        assertEquals("token-1", response.token)
+        assertEquals("server-1", settings.getPinnedServerId())
+        assertEquals("http://192.168.0.30:8080", cache.getUrl())
+    }
+
+    @Test
+    fun cachedPairingIdentityMismatchFallsBackToDiscoveredMatchingServer() {
+        val rememberedUrl = "http://192.168.0.10:8080"
+        cache.save(rememberedUrl, "server-1")
+        discovery.servers = listOf(DiscoveredServer("http://192.168.0.30:8080", "server-2"))
+        val cachedApi = FakeSyncApi().apply {
+            pairResponse = PairingResponse("token-x", "dev-x", false, "other-server")
+        }
+        val discoveredApi = FakeSyncApi().apply {
+            pairResponse = PairingResponse("token-2", "dev-2", true, "server-2")
+        }
+        val tried = ArrayList<String>()
+        val multiManager = SyncManager(context, repository, settings, discovery, cache) { url ->
+            tried.add(url)
+            if (url == rememberedUrl) cachedApi else discoveredApi
+        }
+        val response = multiManager.pair("123456", "Celular")
+        assertEquals("token-2", response.token)
+        assertEquals(listOf(rememberedUrl, "http://192.168.0.30:8080"), tried)
+        assertEquals("server-2", settings.getPinnedServerId())
+        assertEquals("http://192.168.0.30:8080", cache.getUrl())
     }
 
     @Test
@@ -463,6 +611,7 @@ class SyncManagerTest {
     ) : ServerDiscovery {
         var findAllCalls = 0
         var findPinnedCalls = 0
+        var validateCachedCalls = 0
 
         override fun isOnWifi(): Boolean = onWifi
 
@@ -472,6 +621,7 @@ class SyncManagerTest {
         }
 
         override fun validateCached(cachedUrl: String?, expectedServerId: String): DiscoveredServer? {
+            if (!cachedUrl.isNullOrBlank()) validateCachedCalls++
             if (!onWifi) return null
             return servers.firstOrNull {
                 it.serverId == expectedServerId && it.baseUrl == cachedUrl?.trimEnd('/')

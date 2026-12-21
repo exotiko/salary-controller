@@ -15,6 +15,7 @@ import br.com.salarycontroller.calendar.InstallmentPlanner
 import br.com.salarycontroller.data.SalaryDbHelper
 import br.com.salarycontroller.data.SalaryRepository
 import br.com.salarycontroller.discovery.DiscoveredServer
+import br.com.salarycontroller.discovery.KnownServerCache
 import br.com.salarycontroller.discovery.ServerDiscovery
 import br.com.salarycontroller.receipts.ReceiptStore
 import br.com.salarycontroller.sync.PairingCodeResponse
@@ -54,6 +55,7 @@ class SyncViewModelTest {
         app.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
         app.getSharedPreferences(SalaryDbHelper.STATE_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
         app.getSharedPreferences(SyncSettings.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        app.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
         File(app.filesDir, "receipts").listFiles()?.forEach { it.delete() }
         val json = javaClass.classLoader.getResourceAsStream("manaus_2027.json")!!.use { input ->
             String(input.readAllBytes(), Charsets.UTF_8)
@@ -67,6 +69,7 @@ class SyncViewModelTest {
         app.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
         app.getSharedPreferences(SalaryDbHelper.STATE_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
         app.getSharedPreferences(SyncSettings.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        app.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
         File(app.filesDir, "receipts").listFiles()?.forEach { it.delete() }
     }
 
@@ -121,7 +124,7 @@ class SyncViewModelTest {
     fun pairedPhoneShowsSharedPairingCodeClearsItAndForgetsServer() {
         val settings = SyncSettings(app)
         settings.savePairing("tok", "dev", "Celular A", "server-1")
-        settings.saveCachedServerUrl("http://192.168.0.10:8080")
+        KnownServerCache(app).save("http://192.168.0.10:8080", "server-1")
         val repository = SalaryRepository(app)
         repository.saveProfile("Ana", 10000L, 20000L, 1000L, 9, 0)
         val discovery = FakeDiscovery()
@@ -162,7 +165,7 @@ class SyncViewModelTest {
             assertNull(forgotten.sharedPairingCode)
             assertFalse(settings.isPaired())
             assertNull(settings.getPinnedServerId())
-            assertNull(settings.getCachedServerUrl())
+            assertNull(KnownServerCache(app).get())
             assertEquals("Ana", repository.getProfile().personName)
             var latestMessage = ""
             runBlocking {

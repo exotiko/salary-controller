@@ -21,6 +21,7 @@ import br.com.salarycontroller.sync.SyncManager
 import br.com.salarycontroller.sync.SyncSettings
 import br.com.salarycontroller.sync.SyncTriggerManager
 import br.com.salarycontroller.sync.TrustedWifiManager
+import br.com.salarycontroller.discovery.KnownServerCache
 import br.com.salarycontroller.discovery.LocalServerDiscovery
 import br.com.salarycontroller.discovery.ServerDiscovery
 import br.com.salarycontroller.updates.AppVersion
@@ -47,17 +48,19 @@ class SalaryViewModel @JvmOverloads constructor(
     private val savedStateHandle: SavedStateHandle,
     discoveryOverride: ServerDiscovery? = null,
     updateOperationsOverride: UpdateOperations? = null,
-    syncManagerOverride: SyncManager? = null
+    syncManagerOverride: SyncManager? = null,
+    serverCacheOverride: KnownServerCache? = null
 ) : AndroidViewModel(application) {
     private val app: Application = application
     private val repository = SalaryRepository(app)
     private val receiptStore = ReceiptStore(app, repository)
     private val serverDiscovery: ServerDiscovery = discoveryOverride ?: LocalServerDiscovery(app)
+    private val serverCache: KnownServerCache = serverCacheOverride ?: KnownServerCache(app)
     private val updateManager: UpdateOperations = updateOperationsOverride ?: UpdateManager(app)
     private val syncSettings = SyncSettings(app)
     private val trustedWifiManager = TrustedWifiManager(app)
     private val syncManager: SyncManager = syncManagerOverride
-        ?: SyncManager(app, repository, syncSettings, serverDiscovery)
+        ?: SyncManager(app, repository, syncSettings, serverDiscovery, serverCache)
     private var syncTriggerManager: SyncTriggerManager? = null
     private val syncBusy = AtomicBoolean(false)
 
@@ -465,6 +468,31 @@ class SalaryViewModel @JvmOverloads constructor(
             }
             return
         }
+        val rememberedUrl = serverCache.getUrl()
+        if (rememberedUrl != null) {
+            _uiState.update {
+                it.copy(
+                    update = it.update.copy(
+                        busy = true,
+                        installVisible = false,
+                        statusText = app.getString(R.string.update_checking)
+                    )
+                )
+            }
+            updateManager.checkForUpdate(rememberedUrl) { result ->
+                if (closed) return@checkForUpdate
+                if (result.isSuccess) {
+                    applyUpdateCheckResult(rememberedUrl, result)
+                } else {
+                    discoverAndCheckUpdate()
+                }
+            }
+        } else {
+            discoverAndCheckUpdate()
+        }
+    }
+
+    private fun discoverAndCheckUpdate() {
         _uiState.update {
             it.copy(
                 update = it.update.copy(
@@ -489,61 +517,67 @@ class SalaryViewModel @JvmOverloads constructor(
                 }
                 return@launch
             }
-            availableUpdateBaseUrl = server.baseUrl
+            serverCache.save(server)
             _uiState.update {
                 it.copy(update = it.update.copy(statusText = app.getString(R.string.update_checking)))
             }
             updateManager.checkForUpdate(server.baseUrl) { result ->
-                if (closed) return@checkForUpdate
-                result.fold(
-                    onSuccess = { manifest ->
-                        if (manifest.isNewerThan(AppVersion.versionCode(app))) {
-                            availableUpdateManifest = manifest
-                            val notes = manifest.notes?.let { "\n$it" } ?: ""
-                            _uiState.update {
-                                it.copy(
-                                    update = it.update.copy(
-                                        busy = false,
-                                        installVisible = true,
-                                        statusText = app.getString(
-                                            R.string.update_version_available, manifest.versionName, notes
-                                        )
-                                    )
-                                )
-                            }
-                        } else {
-                            availableUpdateManifest = null
-                            availableUpdateBaseUrl = null
-                            _uiState.update {
-                                it.copy(
-                                    update = it.update.copy(
-                                        busy = false,
-                                        installVisible = false,
-                                        statusText = app.getString(
-                                            R.string.update_up_to_date, AppVersion.versionName(app)
-                                        )
-                                    )
-                                )
-                            }
-                        }
-                    },
-                    onFailure = { error ->
-                        _uiState.update {
-                            it.copy(
-                                update = it.update.copy(
-                                    busy = false,
-                                    installVisible = false,
-                                    statusText = app.getString(
-                                        R.string.update_check_failed,
-                                        error.message ?: app.getString(R.string.update_network_failure)
-                                    )
-                                )
-                            )
-                        }
-                    }
-                )
+                if (!closed) applyUpdateCheckResult(server.baseUrl, result)
             }
         }
+    }
+
+    private fun applyUpdateCheckResult(baseUrl: String, result: Result<UpdateManifest>) {
+        result.fold(
+            onSuccess = { manifest ->
+                if (manifest.isNewerThan(AppVersion.versionCode(app))) {
+                    availableUpdateManifest = manifest
+                    availableUpdateBaseUrl = baseUrl
+                    val notes = manifest.notes?.let { "\n$it" } ?: ""
+                    _uiState.update {
+                        it.copy(
+                            update = it.update.copy(
+                                busy = false,
+                                installVisible = true,
+                                statusText = app.getString(
+                                    R.string.update_version_available, manifest.versionName, notes
+                                )
+                            )
+                        )
+                    }
+                } else {
+                    availableUpdateManifest = null
+                    availableUpdateBaseUrl = null
+                    _uiState.update {
+                        it.copy(
+                            update = it.update.copy(
+                                busy = false,
+                                installVisible = false,
+                                statusText = app.getString(
+                                    R.string.update_up_to_date, AppVersion.versionName(app)
+                                )
+                            )
+                        )
+                    }
+                }
+            },
+            onFailure = { error ->
+                availableUpdateManifest = null
+                availableUpdateBaseUrl = null
+                _uiState.update {
+                    it.copy(
+                        update = it.update.copy(
+                            busy = false,
+                            installVisible = false,
+                            statusText = app.getString(
+                                R.string.update_check_failed,
+                                error.message ?: app.getString(R.string.update_network_failure)
+                            )
+                        )
+                    )
+                }
+            }
+        )
     }
 
     fun installUpdate() {

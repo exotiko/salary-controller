@@ -77,4 +77,6 @@ object UpdateLimits {
     const val MAX_MANIFEST_BYTES = 64 * 1024
     const val CONNECT_TIMEOUT_MS = 10_000
     const val READ_TIMEOUT_MS = 20_000
+    const val MANIFEST_CONNECT_TIMEOUT_MS = 1_500
+    const val MANIFEST_READ_TIMEOUT_MS = 2_000
 }
