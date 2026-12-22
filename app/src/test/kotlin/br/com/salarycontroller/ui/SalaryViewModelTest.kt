@@ -22,6 +22,7 @@ import br.com.salarycontroller.data.SalaryDbHelper
 import br.com.salarycontroller.data.SalaryRepository
 import br.com.salarycontroller.data.WorkMode
 import br.com.salarycontroller.discovery.DiscoveredServer
+import br.com.salarycontroller.discovery.KnownServerCache
 import br.com.salarycontroller.discovery.ServerDiscovery
 import br.com.salarycontroller.updates.UpdateManifest
 import br.com.salarycontroller.updates.UpdateOperations
@@ -54,6 +55,7 @@ class SalaryViewModelTest {
         app = RuntimeEnvironment.getApplication()
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         app.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
+        app.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
         val json = javaClass.classLoader!!.getResourceAsStream("manaus_2027.json")!!.use { input ->
             String(input.readAllBytes(), Charsets.UTF_8)
         }
@@ -64,17 +66,19 @@ class SalaryViewModelTest {
     fun tearDown() {
         stores.forEach { it.clear() }
         app.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
+        app.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
     private fun createViewModel(
         handle: SavedStateHandle = SavedStateHandle(),
         discovery: ServerDiscovery? = null,
-        updates: UpdateOperations? = null
+        updates: UpdateOperations? = null,
+        cache: KnownServerCache? = null
     ): SalaryViewModel {
         val store = ViewModelStore()
         stores.add(store)
         val factory = viewModelFactory {
-            initializer { SalaryViewModel(app, handle, discovery, updates) }
+            initializer { SalaryViewModel(app, handle, discovery, updates, null, cache) }
         }
         return ViewModelProvider(store, factory)[SalaryViewModel::class.java]
     }
@@ -547,11 +551,109 @@ class SalaryViewModelTest {
         )
         assertEquals(listOf("http://192.168.0.10:8080"), updates.checkedUrls)
         assertEquals(1, discovery.findAllCalls)
+        assertEquals("http://192.168.0.10:8080", KnownServerCache(app).getUrl())
+        assertEquals("server-1", KnownServerCache(app).getServerId())
 
         viewModel.installUpdate()
         assertEquals(listOf("http://192.168.0.10:8080"), updates.downloadedUrls)
         assertEquals(99L, updates.downloadedManifest?.versionCode)
         assertEquals(app.getString(R.string.update_downloaded), viewModel.uiState.value.update.statusText)
+    }
+
+    @Test
+    fun updateCheckUsesRememberedUrlWithoutDiscovery() {
+        saveMonthlyProfile()
+        val remembered = "http://192.168.0.50:8080"
+        val cache = KnownServerCache(app)
+        cache.save(remembered, "server-1")
+        val discovery = FakeDiscovery()
+        val updates = FakeUpdateOperations()
+        val manifest = UpdateManifest(99L, "9.9.0", "app.apk", "a".repeat(64))
+        updates.checkHandler = { url, callback ->
+            assertEquals(remembered, url)
+            callback(Result.success(manifest))
+        }
+        updates.downloadHandler = { _, _, _, _, callback ->
+            callback(Result.success(java.io.File(app.cacheDir, "verified-update.apk").apply { writeText("apk") }))
+        }
+        val viewModel = createViewModel(discovery = discovery, updates = updates, cache = cache)
+        viewModel.checkForUpdate()
+        val state = awaitUpdateState(viewModel) { !it.busy && it.installVisible }
+        assertTrue(state.statusText.contains("9.9.0"))
+        assertEquals(listOf(remembered), updates.checkedUrls)
+        assertEquals(0, discovery.findAllCalls)
+        assertEquals(remembered, cache.getUrl())
+
+        viewModel.installUpdate()
+        assertEquals(listOf(remembered), updates.downloadedUrls)
+    }
+
+    @Test
+    fun updateCheckRediscoversSavesAndRetriesWhenRememberedUrlIsUnreachable() {
+        saveMonthlyProfile()
+        val remembered = "http://192.168.0.50:8080"
+        val cache = KnownServerCache(app)
+        cache.save(remembered, "old-server")
+        val discovery = FakeDiscovery()
+        val updates = FakeUpdateOperations()
+        val manifest = UpdateManifest(99L, "9.9.0", "app.apk", "a".repeat(64))
+        updates.checkHandler = { url, callback ->
+            if (url == remembered) {
+                callback(Result.failure(java.io.IOException("timeout")))
+            } else {
+                callback(Result.success(manifest))
+            }
+        }
+        val viewModel = createViewModel(discovery = discovery, updates = updates, cache = cache)
+        viewModel.checkForUpdate()
+        val state = awaitUpdateState(viewModel) { !it.busy && it.installVisible }
+        assertTrue(state.statusText.contains("9.9.0"))
+        assertEquals(listOf(remembered, "http://192.168.0.10:8080"), updates.checkedUrls)
+        assertEquals(1, discovery.findAllCalls)
+        assertEquals("http://192.168.0.10:8080", cache.getUrl())
+        assertEquals("server-1", cache.getServerId())
+    }
+
+    @Test
+    fun updateCheckRediscoversWhenRememberedUrlReturnsInvalidMetadata() {
+        saveMonthlyProfile()
+        val remembered = "http://192.168.0.50:8080"
+        val cache = KnownServerCache(app)
+        cache.save(remembered, "old-server")
+        val discovery = FakeDiscovery()
+        val updates = FakeUpdateOperations()
+        val manifest = UpdateManifest(99L, "9.9.0", "app.apk", "a".repeat(64))
+        updates.checkHandler = { url, callback ->
+            if (url == remembered) {
+                callback(Result.failure(IllegalArgumentException("Metadados inválidos")))
+            } else {
+                callback(Result.success(manifest))
+            }
+        }
+        val viewModel = createViewModel(discovery = discovery, updates = updates, cache = cache)
+        viewModel.checkForUpdate()
+        val state = awaitUpdateState(viewModel) { !it.busy && it.installVisible }
+        assertTrue(state.statusText.contains("9.9.0"))
+        assertEquals(listOf(remembered, "http://192.168.0.10:8080"), updates.checkedUrls)
+        assertEquals(1, discovery.findAllCalls)
+        assertEquals("http://192.168.0.10:8080", cache.getUrl())
+    }
+
+    @Test
+    fun updateCheckReportsNotFoundWhenRememberedUrlFailsAndDiscoveryFindsNothing() {
+        saveMonthlyProfile()
+        val remembered = "http://192.168.0.50:8080"
+        val cache = KnownServerCache(app)
+        cache.save(remembered, "old-server")
+        val discovery = FakeDiscovery(servers = emptyList())
+        val updates = FakeUpdateOperations()
+        updates.checkHandler = { _, callback -> callback(Result.failure(java.io.IOException("timeout"))) }
+        val viewModel = createViewModel(discovery = discovery, updates = updates, cache = cache)
+        viewModel.checkForUpdate()
+        val state = awaitUpdateState(viewModel) { !it.busy }
+        assertEquals(app.getString(R.string.update_server_not_found), state.statusText)
+        assertEquals(listOf(remembered), updates.checkedUrls)
+        assertEquals(1, discovery.findAllCalls)
     }
 
     @Test
@@ -590,15 +692,70 @@ class SalaryViewModelTest {
     @Test
     fun updateCheckWithoutWifiDoesNotSearchOrContactAnything() {
         saveMonthlyProfile()
+        val cache = KnownServerCache(app)
+        cache.save("http://192.168.0.50:8080", "server-1")
         val discovery = FakeDiscovery(onWifi = false)
         val updates = FakeUpdateOperations()
-        val viewModel = createViewModel(discovery = discovery, updates = updates)
+        val viewModel = createViewModel(discovery = discovery, updates = updates, cache = cache)
         viewModel.checkForUpdate()
         val state = viewModel.uiState.value.update
         assertEquals(app.getString(R.string.update_wifi_required), state.statusText)
         assertFalse(state.busy)
         assertEquals(0, discovery.findAllCalls)
         assertTrue(updates.checkedUrls.isEmpty())
+    }
+
+    @Test
+    fun cachedServerSurvivesNewViewModelAndRediscoversAfterRememberedUrlStopsServing() {
+        saveMonthlyProfile()
+        val discoveredUrl = "http://192.168.0.10:8080"
+        val newUrl = "http://192.168.0.30:8080"
+        val manifest = UpdateManifest(99L, "9.9.0", "app.apk", "a".repeat(64))
+        val cache = KnownServerCache(app)
+
+        val discovery1 = FakeDiscovery()
+        val updates1 = FakeUpdateOperations()
+        updates1.checkHandler = { url, callback ->
+            if (url == discoveredUrl) callback(Result.success(manifest))
+            else callback(Result.failure(java.io.IOException("unexpected $url")))
+        }
+        val vm1 = createViewModel(discovery = discovery1, updates = updates1, cache = cache)
+        vm1.checkForUpdate()
+        awaitUpdateState(vm1) { !it.busy && it.installVisible }
+        assertEquals(1, discovery1.findAllCalls)
+        assertEquals(discoveredUrl, cache.getUrl())
+        assertEquals("server-1", cache.getServerId())
+
+        val discoveryThatMustNotRun = object : ServerDiscovery {
+            override fun isOnWifi(): Boolean = true
+            override fun findAll(): List<DiscoveredServer> =
+                throw AssertionError("subnet discovery must not run while remembered URL works")
+            override fun validateCached(cachedUrl: String?, expectedServerId: String): DiscoveredServer? = null
+            override fun findPinned(pinnedServerId: String, cachedUrl: String?): DiscoveredServer? = null
+        }
+        val updates2 = FakeUpdateOperations()
+        updates2.checkHandler = { url, callback ->
+            if (url == discoveredUrl) callback(Result.success(manifest))
+            else callback(Result.failure(java.io.IOException("unexpected $url")))
+        }
+        val vm2 = createViewModel(discovery = discoveryThatMustNotRun, updates = updates2, cache = cache)
+        vm2.checkForUpdate()
+        awaitUpdateState(vm2) { !it.busy && it.installVisible }
+        assertEquals(listOf(discoveredUrl), updates2.checkedUrls)
+
+        val discovery3 = FakeDiscovery(servers = listOf(DiscoveredServer(newUrl, "server-2")))
+        val updates3 = FakeUpdateOperations()
+        updates3.checkHandler = { url, callback ->
+            if (url == discoveredUrl) callback(Result.failure(java.io.IOException("connection refused")))
+            else callback(Result.success(manifest))
+        }
+        val vm3 = createViewModel(discovery = discovery3, updates = updates3, cache = cache)
+        vm3.checkForUpdate()
+        awaitUpdateState(vm3) { !it.busy && it.installVisible }
+        assertEquals(listOf(discoveredUrl, newUrl), updates3.checkedUrls)
+        assertEquals(1, discovery3.findAllCalls)
+        assertEquals(newUrl, cache.getUrl())
+        assertEquals("server-2", cache.getServerId())
     }
 
     private class FakeDiscovery(

@@ -17,22 +17,10 @@ class SyncSettings(context: Context) {
     fun getPinnedServerId(): String? =
         preferences.getString(KEY_PAIRED_SERVER_ID, null)?.trim()?.takeIf { it.isNotEmpty() }
 
-    fun getCachedServerUrl(): String? =
-        preferences.getString(KEY_CACHED_SERVER_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
-
-    fun savePinnedServer(serverId: String, cachedUrl: String?) {
-        preferences.edit().apply {
-            putString(KEY_PAIRED_SERVER_ID, serverId.trim())
-            if (cachedUrl != null) putString(KEY_CACHED_SERVER_URL, cachedUrl)
-            else remove(KEY_CACHED_SERVER_URL)
-        }.apply()
-    }
-
-    fun saveCachedServerUrl(cachedUrl: String?) {
-        preferences.edit().apply {
-            if (cachedUrl != null) putString(KEY_CACHED_SERVER_URL, cachedUrl)
-            else remove(KEY_CACHED_SERVER_URL)
-        }.apply()
+    fun savePinnedServer(serverId: String) {
+        preferences.edit()
+            .putString(KEY_PAIRED_SERVER_ID, serverId.trim())
+            .apply()
     }
 
     fun isPaired(): Boolean =
@@ -60,7 +48,7 @@ class SyncSettings(context: Context) {
             .remove(KEY_TOKEN)
             .remove(KEY_DEVICE_ID)
             .remove(KEY_PAIRED_SERVER_ID)
-            .remove(KEY_CACHED_SERVER_URL)
+            .remove(KEY_LEGACY_CACHED_SERVER_URL)
             .apply()
     }
 
@@ -159,7 +147,7 @@ class SyncSettings(context: Context) {
         private const val KEY_DEVICE_LABEL = "device_label"
         private const val KEY_TRUSTED_WIFI = "trusted_wifi"
         private const val KEY_PAIRED_SERVER_ID = "paired_server_id"
-        private const val KEY_CACHED_SERVER_URL = "cached_server_url"
+        private const val KEY_LEGACY_CACHED_SERVER_URL = "cached_server_url"
         private const val KEY_LAST_SYNC_AT = "last_sync_at"
         private const val KEY_LAST_SYNC_ERROR = "last_sync_error"
         private val MAC_REGEX = Regex("^([0-9a-f]{2}:){5}[0-9a-f]{2}$")

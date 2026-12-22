@@ -8,6 +8,7 @@ import br.com.salarycontroller.data.SalaryDbHelper
 import br.com.salarycontroller.data.SalaryRepository
 import br.com.salarycontroller.discovery.DiscoveredServer
 import br.com.salarycontroller.discovery.HttpDiscoveryProbe
+import br.com.salarycontroller.discovery.KnownServerCache
 import br.com.salarycontroller.discovery.ServerDiscovery
 import br.com.salarycontroller.receipts.ReceiptStore
 import org.junit.After
@@ -47,6 +48,7 @@ class LocalServerIntegrationTest {
         context.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
         context.getSharedPreferences(SalaryDbHelper.STATE_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
         context.getSharedPreferences(SyncSettings.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
         deleteDir(File(context.filesDir, "receipts"))
         serverScript = locateServerScript()
         assumeTrue("python is available", pythonAvailable())
@@ -65,6 +67,7 @@ class LocalServerIntegrationTest {
         try {
             context.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
             context.getSharedPreferences(SyncSettings.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+            context.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
         } catch (ignored: Exception) {
         }
     }
@@ -241,7 +244,7 @@ class LocalServerIntegrationTest {
             token = settings.getToken()!!,
             deviceId = settings.getDeviceId()!!,
             deviceLabel = settings.getDeviceLabel(),
-            cachedUrl = discovery.servers.firstOrNull()?.baseUrl
+            cachedUrl = KnownServerCache(context).getUrl()
         )
     }
 
@@ -265,7 +268,9 @@ class LocalServerIntegrationTest {
         copyDir(receiptsBackup, File(context.filesDir, "receipts"))
         settings.clearAll()
         settings.savePairing(state.token, state.deviceId, state.deviceLabel, state.serverId)
-        settings.saveCachedServerUrl(state.cachedUrl)
+        val cache = KnownServerCache(context)
+        cache.clear()
+        if (state.cachedUrl != null) cache.save(state.cachedUrl, state.serverId)
         assertTrue(discovery.servers.any { it.serverId == state.serverId })
     }
 
@@ -311,7 +316,7 @@ class LocalServerIntegrationTest {
         val pairingA = manager.pair(server1.pairingCode, "Phone A")
         assertFalse(pairingA.initialized)
         assertEquals(discovered1.serverId, settings.getPinnedServerId())
-        assertEquals(discovered1.baseUrl, settings.getCachedServerUrl())
+        assertEquals(discovered1.baseUrl, KnownServerCache(context).getUrl())
         manager.bootstrapAsReference()
         assertEquals(0, repository.countPendingOps())
         assertNotNull(repository.getSyncMeta("pull_cursor"))
@@ -339,6 +344,7 @@ class LocalServerIntegrationTest {
         context.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
         deleteDir(File(context.filesDir, "receipts"))
         settings.clearAll()
+        KnownServerCache(context).clear()
         repository = SalaryRepository(context)
         val localEmployee = repository.getActiveEmployeeId()
         repository.saveProfile("Local", 1, 2, 3, 9, 0)

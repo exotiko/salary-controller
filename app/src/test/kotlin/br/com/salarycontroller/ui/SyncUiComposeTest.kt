@@ -20,6 +20,7 @@ import br.com.salarycontroller.calendar.InstallmentPlanner
 import br.com.salarycontroller.data.SalaryDbHelper
 import br.com.salarycontroller.data.SalaryRepository
 import br.com.salarycontroller.discovery.DiscoveredServer
+import br.com.salarycontroller.discovery.KnownServerCache
 import br.com.salarycontroller.discovery.ServerDiscovery
 import br.com.salarycontroller.sync.PairingCodeResponse
 import br.com.salarycontroller.sync.PairingResponse
@@ -61,6 +62,7 @@ class SyncUiComposeTest {
         app.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
         app.getSharedPreferences(SalaryDbHelper.STATE_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
         app.getSharedPreferences(SyncSettings.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        app.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
         File(app.filesDir, "receipts").listFiles()?.forEach { it.delete() }
     }
 
@@ -69,6 +71,7 @@ class SyncUiComposeTest {
         app.deleteDatabase(SalaryDbHelper.DATABASE_NAME)
         app.getSharedPreferences(SalaryDbHelper.STATE_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
         app.getSharedPreferences(SyncSettings.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        app.getSharedPreferences(KnownServerCache.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
     @Test
@@ -99,7 +102,7 @@ class SyncUiComposeTest {
     fun pairedSyncSheetShowsServerIdSharedPairingCodeAndForgetConfirmation() {
         val settings = SyncSettings(app)
         settings.savePairing("tok", "dev", "Celular A", "server-1")
-        settings.saveCachedServerUrl("http://192.168.0.10:8080")
+        KnownServerCache(app).save("http://192.168.0.10:8080", "server-1")
         val repository = SalaryRepository(app)
         val discovery = ComposeFakeDiscovery()
         val api = ComposeFakeSyncApi()

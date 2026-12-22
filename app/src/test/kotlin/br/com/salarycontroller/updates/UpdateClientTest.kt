@@ -91,7 +91,25 @@ class UpdateClientTest {
         }
     }
 
-    private class TestHttpServer(private val routes: Map<String, ByteArray>) : AutoCloseable {
+    @Test
+    fun fetchManifestHonorsBoundedTimeoutForSlowServer() {
+        val manifestJson = """{"versionCode":2,"versionName":"1.1.0","apkFile":"app.apk","sha256":"${"a".repeat(64)}"}""".toByteArray()
+        val local = TestHttpServer(mapOf("/latest.json" to manifestJson), delayMs = 400)
+        server = local
+        val error = assertThrows(IOException::class.java) {
+            UpdateClient().fetchManifest(
+                "http://127.0.0.1:${local.port}",
+                connectTimeoutMs = 250,
+                readTimeoutMs = 120
+            )
+        }
+        assertTrue(error !is IllegalArgumentException)
+    }
+
+    private class TestHttpServer(
+        private val routes: Map<String, ByteArray>,
+        private val delayMs: Long = 0
+    ) : AutoCloseable {
         private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         private val thread: Thread
         @Volatile
@@ -111,6 +129,7 @@ class UpdateClientTest {
                             }
                             val path = requestLine.split(" ").getOrNull(1) ?: "/"
                             val body = routes[path]
+                            if (delayMs > 0) Thread.sleep(delayMs)
                             val output = client.getOutputStream()
                             if (body == null) {
                                 output.write(
