@@ -131,14 +131,16 @@ fun AjustesScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text(
-                            text = stringResource(
-                                R.string.profile_summary_reminder,
-                                LocalTime.of(profile.reminderHour, profile.reminderMinute).format(TIME_FORMAT)
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (WorkMode.MONTHLY == profile.workMode) {
+                            Text(
+                                text = stringResource(
+                                    R.string.profile_summary_reminder,
+                                    LocalTime.of(profile.reminderHour, profile.reminderMinute).format(TIME_FORMAT)
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         FilledTonalButton(
                             onClick = { showProfileSheet = true },
                             modifier = Modifier

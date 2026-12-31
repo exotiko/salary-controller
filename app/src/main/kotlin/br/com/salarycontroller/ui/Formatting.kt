@@ -47,6 +47,28 @@ fun formatCentsForLocale(cents: Long): String {
 
 fun formatCents(cents: Long?): String = formatCentsForLocale(cents ?: 0L)
 
+const val MAX_MONEY_DIGITS = 13
+
+fun normalizeMoneyDigits(input: String): String {
+    val digits = input.filter { it in '0'..'9' }.trimStart('0')
+    if (digits.isEmpty()) return "0"
+    return digits.take(MAX_MONEY_DIGITS)
+}
+
+fun moneyDigitsFromCents(cents: Long): String =
+    normalizeMoneyDigits((if (cents < 0L) 0L else cents).toString())
+
+fun formatMoneyDigits(digits: String): String {
+    val normalized = normalizeMoneyDigits(digits)
+    val padded = normalized.padStart(3, '0')
+    val whole = padded.dropLast(2).trimStart('0').ifEmpty { "0" }
+    val fraction = padded.takeLast(2)
+    val grouped = whole.reversed().chunked(3).joinToString(".").reversed()
+    return "$grouped,$fraction"
+}
+
+fun parseMoneyDigits(digits: String): Long = normalizeMoneyDigits(digits).toLong()
+
 fun parseDateInput(input: String?): LocalDate {
     val normalized = input?.trim() ?: ""
     if (normalized.isEmpty()) throw IllegalArgumentException("Informe a data do recebimento.")

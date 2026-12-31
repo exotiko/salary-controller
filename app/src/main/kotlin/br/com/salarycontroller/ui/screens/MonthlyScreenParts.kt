@@ -53,7 +53,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import br.com.salarycontroller.R
 import br.com.salarycontroller.calendar.CalendarEngine
@@ -69,12 +68,13 @@ import br.com.salarycontroller.ui.components.DateBadge
 import br.com.salarycontroller.ui.components.DatePickerField
 import br.com.salarycontroller.ui.components.ExpandableCard
 import br.com.salarycontroller.ui.components.FormSheet
-import br.com.salarycontroller.ui.components.SheetTextField
+import br.com.salarycontroller.ui.components.MoneyField
 import br.com.salarycontroller.ui.formatCents
 import br.com.salarycontroller.ui.formatDate
 import br.com.salarycontroller.ui.formatMonthYear
 import br.com.salarycontroller.ui.manausToday
-import br.com.salarycontroller.ui.parseCents
+import br.com.salarycontroller.ui.moneyDigitsFromCents
+import br.com.salarycontroller.ui.parseMoneyDigits
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -392,8 +392,8 @@ fun PaymentReceivedSheet(
     onDismiss: () -> Unit
 ) {
     val initialDate = installment.receivedDate?.let { LocalDate.parse(it) } ?: manausToday()
-    var amountText by rememberSaveable(installment.id) {
-        mutableStateOf(formatCents(installment.actualCents ?: installment.expectedCents))
+    var amountDigits by rememberSaveable(installment.id) {
+        mutableStateOf(moneyDigitsFromCents(installment.actualCents ?: installment.expectedCents))
     }
     var dateEpochDay by rememberSaveable(installment.id) { mutableLongStateOf(initialDate.toEpochDay()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -407,7 +407,7 @@ fun PaymentReceivedSheet(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
             Button(onClick = {
                 try {
-                    val cents = parseCents(amountText)
+                    val cents = parseMoneyDigits(amountDigits)
                     val result = viewModel.recordInstallmentPayment(installment.id, cents, selectedDate)
                     result.onSuccess { onDismiss() }
                     result.onFailure { errorMessage = it.message ?: "" }
@@ -419,11 +419,10 @@ fun PaymentReceivedSheet(
             }
         }
     ) {
-        SheetTextField(
-            value = amountText,
-            onValueChange = { amountText = it; errorMessage = null },
+        MoneyField(
+            digits = amountDigits,
+            onDigitsChange = { amountDigits = it; errorMessage = null },
             label = stringResource(R.string.actual_received_label),
-            keyboardType = KeyboardType.Decimal,
             imeAction = ImeAction.Done
         )
         DatePickerField(

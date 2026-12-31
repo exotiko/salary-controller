@@ -26,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import br.com.salarycontroller.ui.formatMoneyDigits
+import br.com.salarycontroller.ui.normalizeMoneyDigits
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,6 +108,33 @@ fun SheetTextField(
         modifier = modifier.fillMaxWidth(),
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+        isError = isError,
+        supportingText = if (supportingText != null) {
+            { Text(supportingText) }
+        } else {
+            null
+        }
+    )
+}
+
+@Composable
+fun MoneyField(
+    digits: String,
+    onDigitsChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    imeAction: ImeAction = ImeAction.Next,
+    isError: Boolean = false,
+    supportingText: String? = null
+) {
+    OutlinedTextField(
+        value = formatMoneyDigits(digits),
+        onValueChange = { onDigitsChange(normalizeMoneyDigits(it)) },
+        label = { Text(label) },
+        prefix = { Text("R$") },
+        modifier = modifier.fillMaxWidth(),
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = imeAction),
         isError = isError,
         supportingText = if (supportingText != null) {
             { Text(supportingText) }

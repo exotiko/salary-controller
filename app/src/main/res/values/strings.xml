@@ -82,7 +82,7 @@
     <string name="payment_reopened">Parcela reaberta.</string>
     <string name="absences_saved">Ausências salvas.</string>
     <string name="daily_reopened">Pagamento reaberto.</string>
-    <string name="actual_received_label">Valor recebido · salário + transporte (R$)</string>
+    <string name="actual_received_label">Valor recebido</string>
     <string name="received_date_label">Data do recebimento (dd/mm/aaaa)</string>
     <string name="amount_hint">0,00</string>
     <string name="date_hint">dd/mm/aaaa</string>
@@ -155,7 +155,7 @@
     <string name="daily_payment_title_single">Registrar pagamento diário</string>
     <string name="daily_payment_title_group">Registrar pagamento em grupo</string>
     <string name="daily_payment_summary">Dias: %1$s\nPrevisto: %2$s</string>
-    <string name="daily_payment_actual_label">Valor total recebido (R$)</string>
+    <string name="daily_payment_actual_label">Valor total recebido</string>
     <string name="daily_payment_recorded">Pagamento diário registrado</string>
     <string name="daily_reopen_title">Reabrir pagamento</string>
     <string name="daily_reopen_message">Os dias deste pagamento voltarão para aguardando pagamento e os comprovantes anexados serão removidos. Continuar?</string>
@@ -172,13 +172,13 @@
     <string name="profile_dialog_title_edit">Configuração do perfil</string>
     <string name="profile_name_label">Nome (opcional)</string>
     <string name="profile_name_hint">Nome</string>
-    <string name="profile_first_label">Valor esperado · 1ª parcela (R$)</string>
-    <string name="profile_second_label">Valor esperado · 2ª parcela (R$)</string>
+    <string name="profile_first_label">1ª parcela</string>
+    <string name="profile_second_label">2ª parcela</string>
     <string name="profile_reminder_time_label">Horário do lembrete</string>
-    <string name="profile_daily_rate_label">Valor da diária (R$) · modo diário</string>
+    <string name="profile_daily_rate_label">Diária</string>
     <string name="profile_mode_label">Modo de trabalho</string>
-    <string name="profile_transport_monthly_label">Transporte por dia útil (R$)</string>
-    <string name="profile_transport_daily_label">Transporte por dia trabalhado (R$)</string>
+    <string name="profile_transport_monthly_label">Transporte por dia útil</string>
+    <string name="profile_transport_daily_label">Transporte por dia trabalhado</string>
     <string name="profile_add_action">Adicionar</string>
     <string name="profile_edit_title">Editar perfil</string>
     <string name="profile_saved">Configuração salva.</string>

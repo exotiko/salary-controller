@@ -35,7 +35,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import br.com.salarycontroller.R
 import br.com.salarycontroller.data.DailyWorkDay
@@ -46,11 +45,12 @@ import br.com.salarycontroller.ui.components.DateBadge
 import br.com.salarycontroller.ui.components.DatePickerField
 import br.com.salarycontroller.ui.components.ExpandableCard
 import br.com.salarycontroller.ui.components.FormSheet
-import br.com.salarycontroller.ui.components.SheetTextField
+import br.com.salarycontroller.ui.components.MoneyField
 import br.com.salarycontroller.ui.formatCents
 import br.com.salarycontroller.ui.formatDate
 import br.com.salarycontroller.ui.manausToday
-import br.com.salarycontroller.ui.parseCents
+import br.com.salarycontroller.ui.moneyDigitsFromCents
+import br.com.salarycontroller.ui.parseMoneyDigits
 import java.time.LocalDate
 
 @Composable
@@ -423,8 +423,8 @@ fun DailyPaymentFormSheet(
     onDismiss: () -> Unit
 ) {
     val expected = days.sumOf { it.expectedTotalCents }
-    var amountText by rememberSaveable(days.joinToString(",") { it.id }) {
-        mutableStateOf(formatCents(expected))
+    var amountDigits by rememberSaveable(days.joinToString(",") { it.id }) {
+        mutableStateOf(moneyDigitsFromCents(expected))
     }
     var dateEpochDay by rememberSaveable { mutableLongStateOf(manausToday().toEpochDay()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -448,7 +448,7 @@ fun DailyPaymentFormSheet(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
             Button(onClick = {
                 try {
-                    val cents = parseCents(amountText)
+                    val cents = parseMoneyDigits(amountDigits)
                     viewModel.recordDailyPayment(days.map { it.id }, cents, selectedDate)
                         .onSuccess { onDismiss() }
                         .onFailure { errorMessage = it.message ?: "" }
@@ -465,11 +465,10 @@ fun DailyPaymentFormSheet(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
-        SheetTextField(
-            value = amountText,
-            onValueChange = { amountText = it; errorMessage = null },
+        MoneyField(
+            digits = amountDigits,
+            onDigitsChange = { amountDigits = it; errorMessage = null },
             label = stringResource(R.string.daily_payment_actual_label),
-            keyboardType = KeyboardType.Decimal,
             imeAction = ImeAction.Done
         )
         DatePickerField(
