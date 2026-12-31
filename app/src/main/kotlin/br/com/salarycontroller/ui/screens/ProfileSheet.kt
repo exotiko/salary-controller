@@ -19,17 +19,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import br.com.salarycontroller.R
 import br.com.salarycontroller.data.SalaryProfile
 import br.com.salarycontroller.data.WorkMode
 import br.com.salarycontroller.ui.SalaryViewModel
 import br.com.salarycontroller.ui.components.FormSheet
+import br.com.salarycontroller.ui.components.MoneyField
 import br.com.salarycontroller.ui.components.SheetTextField
 import br.com.salarycontroller.ui.components.TimePickerField
-import br.com.salarycontroller.ui.formatCents
-import br.com.salarycontroller.ui.parseCents
+import br.com.salarycontroller.ui.moneyDigitsFromCents
+import br.com.salarycontroller.ui.parseMoneyDigits
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,13 +41,13 @@ fun ProfileSheet(
 ) {
     val stateKey = "${profile.id}-$isNew"
     var name by rememberSaveable(stateKey) { mutableStateOf(profile.personName) }
-    var firstAmount by rememberSaveable(stateKey) { mutableStateOf(formatCents(profile.firstExpectedCents)) }
-    var secondAmount by rememberSaveable(stateKey) { mutableStateOf(formatCents(profile.secondExpectedCents)) }
+    var firstDigits by rememberSaveable(stateKey) { mutableStateOf(moneyDigitsFromCents(profile.firstExpectedCents)) }
+    var secondDigits by rememberSaveable(stateKey) { mutableStateOf(moneyDigitsFromCents(profile.secondExpectedCents)) }
     var reminderHour by rememberSaveable(stateKey) { mutableIntStateOf(profile.reminderHour) }
     var reminderMinute by rememberSaveable(stateKey) { mutableIntStateOf(profile.reminderMinute) }
-    var dailyRate by rememberSaveable(stateKey) { mutableStateOf(formatCents(profile.dailyRateCents)) }
+    var dailyRateDigits by rememberSaveable(stateKey) { mutableStateOf(moneyDigitsFromCents(profile.dailyRateCents)) }
     var mode by rememberSaveable(stateKey) { mutableStateOf(profile.workMode) }
-    var transport by rememberSaveable(stateKey) { mutableStateOf(formatCents(profile.transportDailyCents)) }
+    var transportDigits by rememberSaveable(stateKey) { mutableStateOf(moneyDigitsFromCents(profile.transportDailyCents)) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     FormSheet(
@@ -60,20 +60,34 @@ fun ProfileSheet(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
             Button(onClick = {
                 try {
-                    val parsedFirst = parseCents(firstAmount)
-                    val parsedSecond = parseCents(secondAmount)
-                    val parsedTransport = parseCents(transport)
-                    val parsedDailyRate = parseCents(dailyRate)
-                    val result = if (isNew) {
-                        viewModel.addEmployee(
-                            name, parsedFirst, parsedSecond, parsedTransport,
-                            reminderHour, reminderMinute, mode, parsedDailyRate
-                        )
+                    val parsedTransport = parseMoneyDigits(transportDigits)
+                    val result = if (WorkMode.DAILY == mode) {
+                        val parsedDailyRate = parseMoneyDigits(dailyRateDigits)
+                        if (isNew) {
+                            viewModel.addEmployee(
+                                name, 0L, 0L, parsedTransport,
+                                reminderHour, reminderMinute, mode, parsedDailyRate
+                            )
+                        } else {
+                            viewModel.saveProfile(
+                                profile.id, name, profile.firstExpectedCents, profile.secondExpectedCents,
+                                parsedTransport, reminderHour, reminderMinute, mode, parsedDailyRate
+                            )
+                        }
                     } else {
-                        viewModel.saveProfile(
-                            profile.id, name, parsedFirst, parsedSecond, parsedTransport,
-                            reminderHour, reminderMinute, mode, parsedDailyRate
-                        )
+                        val parsedFirst = parseMoneyDigits(firstDigits)
+                        val parsedSecond = parseMoneyDigits(secondDigits)
+                        if (isNew) {
+                            viewModel.addEmployee(
+                                name, parsedFirst, parsedSecond, parsedTransport,
+                                reminderHour, reminderMinute, mode, 0L
+                            )
+                        } else {
+                            viewModel.saveProfile(
+                                profile.id, name, parsedFirst, parsedSecond, parsedTransport,
+                                reminderHour, reminderMinute, mode, profile.dailyRateCents
+                            )
+                        }
                     }
                     result.onSuccess { onDismiss() }
                     result.onFailure { errorMessage = it.message ?: "" }
@@ -93,34 +107,6 @@ fun ProfileSheet(
             value = name,
             onValueChange = { name = it; errorMessage = null },
             label = stringResource(R.string.profile_name_label)
-        )
-        SheetTextField(
-            value = firstAmount,
-            onValueChange = { firstAmount = it; errorMessage = null },
-            label = stringResource(R.string.profile_first_label),
-            keyboardType = KeyboardType.Decimal
-        )
-        SheetTextField(
-            value = secondAmount,
-            onValueChange = { secondAmount = it; errorMessage = null },
-            label = stringResource(R.string.profile_second_label),
-            keyboardType = KeyboardType.Decimal
-        )
-        TimePickerField(
-            label = stringResource(R.string.profile_reminder_time_label),
-            hour = reminderHour,
-            minute = reminderMinute,
-            onTimeSelected = { hour, minute ->
-                reminderHour = hour
-                reminderMinute = minute
-                errorMessage = null
-            }
-        )
-        SheetTextField(
-            value = dailyRate,
-            onValueChange = { dailyRate = it; errorMessage = null },
-            label = stringResource(R.string.profile_daily_rate_label),
-            keyboardType = KeyboardType.Decimal
         )
         Text(
             text = stringResource(R.string.profile_mode_label),
@@ -149,15 +135,44 @@ fun ProfileSheet(
                 Text(stringResource(R.string.work_mode_daily))
             }
         }
-        SheetTextField(
-            value = transport,
-            onValueChange = { transport = it; errorMessage = null },
-            label = stringResource(
-                if (WorkMode.DAILY == mode) R.string.profile_transport_daily_label
-                else R.string.profile_transport_monthly_label
-            ),
-            keyboardType = KeyboardType.Decimal,
-            imeAction = ImeAction.Done
-        )
+        if (WorkMode.DAILY == mode) {
+            MoneyField(
+                digits = dailyRateDigits,
+                onDigitsChange = { dailyRateDigits = it; errorMessage = null },
+                label = stringResource(R.string.profile_daily_rate_label)
+            )
+            MoneyField(
+                digits = transportDigits,
+                onDigitsChange = { transportDigits = it; errorMessage = null },
+                label = stringResource(R.string.profile_transport_daily_label),
+                imeAction = ImeAction.Done
+            )
+        } else {
+            MoneyField(
+                digits = firstDigits,
+                onDigitsChange = { firstDigits = it; errorMessage = null },
+                label = stringResource(R.string.profile_first_label)
+            )
+            MoneyField(
+                digits = secondDigits,
+                onDigitsChange = { secondDigits = it; errorMessage = null },
+                label = stringResource(R.string.profile_second_label)
+            )
+            MoneyField(
+                digits = transportDigits,
+                onDigitsChange = { transportDigits = it; errorMessage = null },
+                label = stringResource(R.string.profile_transport_monthly_label)
+            )
+            TimePickerField(
+                label = stringResource(R.string.profile_reminder_time_label),
+                hour = reminderHour,
+                minute = reminderMinute,
+                onTimeSelected = { hour, minute ->
+                    reminderHour = hour
+                    reminderMinute = minute
+                    errorMessage = null
+                }
+            )
+        }
     }
 }
